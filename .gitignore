@@ -1,5 +1,7 @@
-# 构建产物
+# 构建产物（dist/ 里的预编译 APK 除外）
 build/
+!/dist/
+dist/
 *.apk
 *.idsig
 version.txt
