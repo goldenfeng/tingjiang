@@ -1,0 +1,68 @@
+name: Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android/setup-android@v3
+        with:
+          sdk-tools:
+            - "platforms;android-34"
+            - "build-tools;34.0.0"
+
+      - name: Build APK
+        run: |
+          chmod +x build.sh
+          ANDROID_SDK_ROOT="$ANDROID_HOME" bash build.sh 2.0
+
+      - name: List output
+        run: ls -lh *.apk 2>/dev/null || ls -lh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TingJiang-v2.0
+          path: "*.apk"
+          if-no-files-found: warn
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - name: Download APK
+        uses: actions/download-artifact@v4
+        with:
+          name: TingJiang-v2.0
+          path: ./apk
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: false
+          draft: false
+          prerelease: false
+          tag_name: ${{ github.ref_name }}
+          files: |
+            apk/*.apk
+          body: |
+            ## 听讲 v2.0
+
+            纯本地音频播放器，零权限、零网络、零广告。
+
+            ### 安装
+            下载 APK → 允许「未知来源」→ 安装。
