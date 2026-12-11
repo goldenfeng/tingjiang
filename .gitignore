@@ -1,0 +1,20 @@
+# 构建产物
+build/
+*.apk
+*.idsig
+version.txt
+
+# 签名密钥（勿提交！）
+*.keystore
+*.jks
+
+# 旧产物
+LocalAudioPlayer.*
+verify_dex/
+icon_preview.png
+icon_v2.png
+
+# IDE
+.idea/
+*.iml
+.DS_Store

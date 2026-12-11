@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 暂停：两根粗圆头竖条（参考媒体控制键） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="40dp" android:height="40dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FF1C1C1E" android:pathData="M8,4.5 h2 a1,1 0 0 1 1,1 V18.5 a1,1 0 0 1 -1,1 h-2 a1,1 0 0 1 -1,-1 V5.5 a1,1 0 0 1 1,-1 Z" />
+    <path android:fillColor="#FF1C1C1E" android:pathData="M13,4.5 h2 a1,1 0 0 1 1,1 V18.5 a1,1 0 0 1 -1,1 h-2 a1,1 0 0 1 -1,-1 V5.5 a1,1 0 0 1 1,-1 Z" />
+</vector>

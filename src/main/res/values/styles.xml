@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 深灰主题（唯一） -->
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/ios_accent</item>
+        <item name="android:colorPrimaryDark">@color/ios_bg</item>
+        <item name="android:colorAccent">@color/ios_accent</item>
+        <item name="android:windowBackground">@color/ios_bg</item>
+        <item name="android:statusBarColor">@color/ios_bg</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- 播放进度条：加粗轨道 + 加大拇指，两端不裁切 -->
+    <style name="SeekThick" parent="android:Widget.Material.SeekBar">
+        <item name="android:maxHeight">8dp</item>
+        <item name="android:minHeight">8dp</item>
+        <item name="android:thumb">@drawable/thumb_seek</item>
+        <item name="android:progressDrawable">@drawable/seek_track_thick</item>
+    </style>
+
+    <!-- 别名，保持代码中 R.style.AppTheme_Dark 引用不报错 -->
+    <style name="AppTheme.Dark" parent="AppTheme" />
+
+    <color name="ic_launcher_background">#FF5E5CE6</color>
+</resources>

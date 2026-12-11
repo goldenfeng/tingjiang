@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">听讲</string>
+    <string name="pick_folder">选择目录</string>
+    <string name="empty_hint">还没有选择目录\n点击右上角「选择目录」，选中存放音频的文件夹</string>
+    <string name="no_audio">这个目录里没有找到音频文件</string>
+    <string name="scanning">正在扫描目录…</string>
+    <string name="not_playing">未在播放</string>
+    <string name="channel_name">播放控制</string>
+    <string name="theme_follow_system">跟随系统</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_dark">深色</string>
+    <string name="cover">封面</string>
+    <string name="collapse">收起</string>
+    <string name="now_playing">正在播放</string>
+    <string name="lyrics_empty">暂无歌词\n把同名 .lrc 文件放在歌曲旁边即可显示</string>
+    <string name="prev">上一首</string>
+    <string name="next">下一首</string>
+    <string name="play_pause">播放/暂停</string>
+    <string name="rename">重命名</string>
+    <string name="cancel">取消</string>
+    <string name="ok">确定</string>
+    <string name="drag_handle">拖动排序</string>
+</resources>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 进度条轨道：加粗到 8dp，已播放/未播放分段 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 轨道底色（未播放）：略透明，圆角 -->
+    <item android:id="@android:id/background">
+        <shape android:shape="rectangle">
+            <corners android:radius="4dp" />
+            <size android:height="8dp" />
+            <solid android:color="#29FFFFFF" />
+        </shape>
+    </item>
+
+    <!-- 已播放（progress）：主题强调色 -->
+    <item android:id="@android:id/progress">
+        <clip>
+            <shape android:shape="rectangle">
+                <corners android:radius="4dp" />
+                <size android:height="8dp" />
+                <solid android:color="@color/ios_accent" />
+            </shape>
+        </clip>
+    </item>
+
+</layer-list>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 下一首：向右实心三角 + 右侧细竖条（参考媒体控制键） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp" android:height="32dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FF1C1C1E" android:pathData="M10,7 L17.5,12 L10,17 Z" />
+    <path android:fillColor="#FF1C1C1E" android:pathData="M19.2,7 h1.8 V17 h-1.8 Z" />
+</vector>

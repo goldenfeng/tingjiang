@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 已添加目录的勾选列表（动态生成）；底部「确定」应用选择 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:padding="6dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingLeft="14dp"
+        android:paddingRight="10dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="4dp">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="已添加目录"
+            android:textSize="12sp"
+            android:textColor="#FF8E8E93"
+            android:fontFamily="sans-serif" />
+
+        <CheckBox
+            android:id="@+id/folder_mixed_sort"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="混合排序"
+            android:textSize="12sp"
+            android:textColor="#FF8E8E93"
+            android:fontFamily="sans-serif"
+            android:button="@null"
+            android:drawablePadding="5dp"
+            android:paddingLeft="6dp"
+            android:paddingRight="2dp"
+            android:paddingTop="2dp"
+            android:paddingBottom="2dp"
+            android:gravity="center_vertical" />
+    </LinearLayout>
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:maxHeight="260dp">
+
+        <LinearLayout
+            android:id="@+id/folder_rows"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+    </ScrollView>
+
+    <Button
+        android:id="@+id/folders_apply"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:layout_marginTop="8dp"
+        android:text="确定"
+        android:textSize="14sp"
+        android:fontFamily="sans-serif-medium"
+        android:textColor="#FFF2F2F7"
+        android:background="@drawable/bg_pill" />
+</LinearLayout>

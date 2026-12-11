@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 深灰配色（与 values 一致，不再分明暗） -->
+<resources>
+    <color name="ios_bg">#FF1A1A1C</color>
+    <color name="ios_card">#FF2C2C2E</color>
+    <color name="ios_pill">#1FFFFFFF</color>
+    <color name="ios_text1">#FFF2F2F7</color>
+    <color name="ios_text2">#FF8E8E93</color>
+    <color name="ios_accent">#FF9E9BFF</color>
+    <color name="ios_divider">#1FFFFFFF</color>
+
+    <color name="pop_bg">#FF2C2C2E</color>
+    <color name="pop_text">#FFF2F2F7</color>
+</resources>

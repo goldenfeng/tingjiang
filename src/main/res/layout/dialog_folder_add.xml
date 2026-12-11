@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 选完目录后确认：是否包含子文件夹（复选框）+ 是否加入播放列表 -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:background="@drawable/bg_card"
+    android:paddingLeft="20dp"
+    android:paddingRight="20dp"
+    android:paddingTop="20dp"
+    android:paddingBottom="14dp">
+
+    <TextView
+        android:id="@+id/folder_add_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="已选择目录"
+        android:textColor="@color/ios_text1"
+        android:textSize="16sp"
+        android:fontFamily="sans-serif-medium"
+        android:lineSpacingExtra="2dp" />
+
+    <CheckBox
+        android:id="@+id/folder_add_recursive"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="包含子文件夹"
+        android:textColor="@color/ios_text1"
+        android:textSize="14sp"
+        android:paddingTop="14dp"
+        android:buttonTint="@color/ios_accent"
+        android:checked="true" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingTop="18dp">
+
+        <Button
+            android:id="@+id/folder_add_cancel"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginRight="8dp"
+            android:text="取消"
+            android:textSize="14sp"
+            android:background="@drawable/bg_pill"
+            android:fontFamily="sans-serif-medium" />
+
+        <Button
+            android:id="@+id/folder_add_ok"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:layout_marginLeft="8dp"
+            android:text="添加"
+            android:textSize="14sp"
+            android:fontFamily="sans-serif-medium"
+            android:background="@drawable/bg_pill" />
+    </LinearLayout>
+</LinearLayout>
