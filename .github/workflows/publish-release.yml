@@ -27,30 +27,12 @@ jobs:
       - name: Build APK
         run: |
           chmod +x build.sh
-          ANDROID_SDK_ROOT="$ANDROID_HOME" bash build.sh 2.0
-
-      - name: List output
-        run: ls -lh *.apk 2>/dev/null || ls -lh
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: TingJiang-v2.0
-          path: "*.apk"
-          if-no-files-found: warn
-
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    if: startsWith(github.ref, 'refs/tags/')
-    steps:
-      - name: Download APK
-        uses: actions/download-artifact@v4
-        with:
-          name: TingJiang-v2.0
-          path: ./apk
+          VERSION="${GITHUB_REF_NAME#v}"
+          ANDROID_SDK_ROOT="$ANDROID_HOME" bash build.sh "$VERSION"
+          ls -lh *.apk
 
       - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: false
@@ -58,11 +40,12 @@ jobs:
           prerelease: false
           tag_name: ${{ github.ref_name }}
           files: |
-            apk/*.apk
+            *.apk
           body: |
-            ## 听讲 v2.0
+            ## 听讲
 
             纯本地音频播放器，零权限、零网络、零广告。
 
             ### 安装
             下载 APK → 允许「未知来源」→ 安装。
+            包名：`com.tingjiang.app.player`，应用名「听讲」。
