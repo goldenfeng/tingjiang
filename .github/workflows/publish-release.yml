@@ -1,6 +1,7 @@
-name: Publish Release
+name: Build & Release
 
 on:
+  # 推 tag 时自动构建 + 创建/更新 Release
   push:
     tags:
       - 'v*'
@@ -29,9 +30,9 @@ jobs:
           chmod +x build.sh
           VERSION="${GITHUB_REF_NAME#v}"
           ANDROID_SDK_ROOT="$ANDROID_HOME" bash build.sh "$VERSION"
-          ls -lh *.apk
+          echo "构建产物：" && ls -lh *.apk
 
-      - name: Create Release
+      - name: Create / Update Release with APK
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
@@ -42,10 +43,16 @@ jobs:
           files: |
             *.apk
           body: |
-            ## 听讲
+            ## 听讲 v${{ github.ref_name }}
 
             纯本地音频播放器，零权限、零网络、零广告。
 
             ### 安装
             下载 APK → 允许「未知来源」→ 安装。
             包名：`com.tingjiang.app.player`，应用名「听讲」。
+
+            ### 本地构建
+            ```bash
+            export ANDROID_SDK_ROOT=/path/to/android-sdk
+            bash build.sh ${{ github.ref_name }}
+            ```
