@@ -23,6 +23,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.view.KeyEvent;
 import android.provider.DocumentsContract;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -100,6 +101,11 @@ public class MainActivity extends Activity {
     /** 主题：Store.THEME_FOLLOW_SYSTEM / THEME_LIGHT / THEME_DARK */
     private int themeMode = Store.THEME_FOLLOW_SYSTEM;
     private ImageView btnTheme;
+    private ImageView btnSearch;
+    private EditText searchInput;
+    private boolean searchExpanded;
+    /** 当前生效的搜索过滤词（小写），空串 = 不过滤 */
+    private String searchFilter = "";
     private FastScroller fastScroller;
 
     // 文件名横向滚动（点一下显示全名，2 秒后复原）
@@ -184,6 +190,8 @@ public class MainActivity extends Activity {
         timeDur = (TextView) findViewById(R.id.time_dur);
         status = (TextView) findViewById(R.id.status);
         btnTheme = (ImageView) findViewById(R.id.btn_theme);
+        btnSearch = (ImageView) findViewById(R.id.btn_search);
+        searchInput = (EditText) findViewById(R.id.search_input);
         if (btnTheme != null) {
             btnTheme.setImageResource(themeIconRes());
             btnTheme.setContentDescription(themeButtonLabel());
@@ -308,6 +316,8 @@ public class MainActivity extends Activity {
             }
         });
 
+        setupSearch();
+
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
@@ -391,6 +401,21 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(refresher);
         restoreTitleNow();
         dismissAllPopups();
+        if (searchExpanded) {
+            searchExpanded = false;
+            if (searchInput != null) {
+                hideSoftInput(searchInput);
+                searchInput.setText("");
+                searchInput.setTranslationX(0f);
+                searchInput.setAlpha(1f);
+                searchInput.setVisibility(View.GONE);
+            }
+            if (status != null) {
+                status.setVisibility(View.VISIBLE);
+            }
+            searchFilter = "";
+            restoreFullTracks();
+        }
         if (bound) {
             unbindService(conn);
             bound = false;
@@ -491,7 +516,12 @@ public class MainActivity extends Activity {
         applyPill(findViewById(R.id.pill_sort), pill, 19f);
         applyPill(btnSpeed, pill, 19f);
         applyPill(btnTheme, pill, 12f);
+        applyPill(btnSearch, pill, 12f);
         btnTheme.setColorFilter(cText1);
+        if (btnSearch != null) {
+            btnSearch.setColorFilter(cText1);
+        }
+        applySearchInputBg();
 
         View dividerPick = findViewById(R.id.divider_pick);
         if (dividerPick != null) {
@@ -591,6 +621,241 @@ public class MainActivity extends Activity {
         g.setCornerRadius(Math.round(cornerDp * getResources().getDisplayMetrics().density));
         g.setColor(color);
         v.setBackground(g);
+    }
+
+    // ---------------------------------------------------------------- 搜索
+    /** 搜索框：点击放大镜在主题按钮左侧向左展开，模糊过滤当前目录文件名。 */
+    private void setupSearch() {
+        if (searchInput == null || btnSearch == null) {
+            return;
+        }
+        // 默认收起：不占位、不拦截点击
+        searchInput.setVisibility(View.GONE);
+        searchExpanded = false;
+
+        // 背景：圆角胶囊（颜色随主题在 applyThemeColors 里重设）
+        applySearchInputBg();
+
+        btnSearch.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleSearch();
+            }
+        });
+
+        // 输入即过滤（防抖 150ms，避免每次击键都全量重排）
+        final Handler debouncer = new Handler(Looper.getMainLooper());
+        final Runnable apply = new Runnable() {
+            @Override
+            public void run() {
+                applySearchFilter();
+            }
+        };
+        searchInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                debouncer.removeCallbacks(apply);
+                debouncer.postDelayed(apply, 150);
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
+        });
+
+        // 回车收起键盘，保留已输入的词与过滤结果
+        searchInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
+            @Override
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent e) {
+                if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                    hideSoftInput(v);
+                    return true;
+                }
+                return false;
+            }
+        });
+    }
+
+    private void toggleSearch() {
+        if (!searchExpanded) {
+            openSearch();
+        } else {
+            closeSearch();
+        }
+    }
+
+    /** 展开：输入框占满左侧空间（隐藏 status），淡入滑入，聚焦并弹键盘。 */
+    private void openSearch() {
+        searchExpanded = true;
+        status.setVisibility(View.GONE);
+        searchInput.setVisibility(View.VISIBLE);
+        searchInput.animate().cancel();
+        searchInput.setAlpha(0f);
+        searchInput.setTranslationX(dp(24));
+        searchInput.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(180)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.2f))
+                .start();
+        ui.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                searchInput.requestFocus();
+                showSoftInput(searchInput);
+            }
+        }, 180);
+        // 若已有输入词，立即生效
+        String q = textOf(searchInput);
+        if (!q.isEmpty()) {
+            searchFilter = q.toLowerCase(Locale.US);
+        }
+        applySearchFilter();
+    }
+
+    /** 收起：滑出淡出，清空过滤，恢复 status 显示。 */
+    private void closeSearch() {
+        searchExpanded = false;
+        hideSoftInput(searchInput);
+        searchInput.animate().cancel();
+        searchInput.animate()
+                .alpha(0f)
+                .translationX(dp(24))
+                .setDuration(160)
+                .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                .withEndAction(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!searchExpanded) {
+                            searchInput.setText("");
+                            searchInput.setTranslationX(0f);
+                            searchInput.setAlpha(1f);
+                            searchInput.setVisibility(View.GONE);
+                            status.setVisibility(View.VISIBLE);
+                        }
+                    }
+                })
+                .start();
+        searchFilter = "";
+        applySearchFilter();
+        updateStatus();
+    }
+
+    private void applySearchInputBg() {
+        if (searchInput == null) {
+            return;
+        }
+        android.graphics.drawable.GradientDrawable bg =
+                new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(dp(10));
+        bg.setColor(isDark ? 0x1FFFFFFF : 0x10000000);
+        searchInput.setBackground(bg);
+        searchInput.setTextColor(cText1);
+        searchInput.setHintTextColor(cText2);
+    }
+
+    /** 模糊匹配：query 每个字符须按出现顺序包含在 name 中（大小写不敏感）。 */
+    private boolean fuzzyMatch(String query, String name) {
+        String q = query.toLowerCase(Locale.US);
+        String n = name.toLowerCase(Locale.US);
+        int qi = 0;
+        for (int ni = 0; ni < n.length() && qi < q.length(); ni++) {
+            if (n.charAt(ni) == q.charAt(qi)) {
+                qi++;
+            }
+        }
+        return qi == q.length();
+    }
+
+    /** 匹配文件名或所在文件夹，返回是否命中。 */
+    private boolean fuzzyMatchAny(String query, Track t) {
+        if (fuzzyMatch(query, t.name)) {
+            return true;
+        }
+        if (t.folder != null && !t.folder.isEmpty() && fuzzyMatch(query, t.folder)) {
+            return true;
+        }
+        return false;
+    }
+
+    private void applySearchFilter() {
+        String q = textOf(searchInput);
+        String filter = q.trim().toLowerCase(Locale.US);
+        if (filter.equals(searchFilter) && !filter.isEmpty()) {
+            return;
+        }
+        searchFilter = filter;
+        if (filter.isEmpty()) {
+            restoreFullTracks();
+            updateStatus();
+            return;
+        }
+        applyFilteredList(filter);
+    }
+
+    /** 保存全量 tracks 的引用，过滤时从全量里挑子集，清空时直接复原。 */
+    private final ArrayList<Track> allTracks = new ArrayList<Track>();
+
+    private void applyFilteredList(String filter) {
+        ArrayList<Track> filtered = new ArrayList<Track>();
+        for (Track t : allTracks) {
+            if (t != null && t.name != null && fuzzyMatchAny(filter, t)) {
+                filtered.add(t);
+            }
+        }
+        tracks.clear();
+        tracks.addAll(filtered);
+        adapter.notifyDataSetChanged();
+        updateStatus();
+    }
+
+    private void restoreFullTracks() {
+        if (allTracks.size() > 0) {
+            tracks.clear();
+            tracks.addAll(allTracks);
+        }
+        adapter.notifyDataSetChanged();
+        updateStatus();
+    }
+
+    private String textOf(EditText et) {
+        return et == null ? "" : et.getText().toString();
+    }
+
+    private void showSoftInput(View v) {
+        try {
+            v.setFocusable(true);
+            v.setFocusableInTouchMode(true);
+            v.requestFocus();
+            v.post(new Runnable() {
+                @Override
+                public void run() {
+                    android.view.inputmethod.InputMethodManager imm =
+                            (android.view.inputmethod.InputMethodManager)
+                                    getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(v, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void hideSoftInput(View v) {
+        try {
+            android.view.inputmethod.InputMethodManager imm =
+                    (android.view.inputmethod.InputMethodManager)
+                            getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     // ---------------------------------------------------------------- 弹层
@@ -1651,6 +1916,8 @@ public class MainActivity extends Activity {
         }
         uriGroup.clear();
         uriGroup.putAll(groups);
+        allTracks.clear();
+        allTracks.addAll(result);
         tracks.clear();
         tracks.addAll(result);
         if (mixedSort) {
@@ -2188,6 +2455,18 @@ public class MainActivity extends Activity {
     }
 
     private void updateStatus() {
+        if (searchExpanded && !searchFilter.isEmpty()) {
+            int total = 0;
+            for (Track t : allTracks) {
+                if (t.name != null && fuzzyMatchAny(searchFilter, t)) {
+                    total++;
+                }
+            }
+            status.setText(total > 0
+                    ? ("匹配 " + total + " / " + allTracks.size() + " · 「" + searchFilter + "」")
+                    : ("无匹配「" + searchFilter + "」"));
+            return;
+        }
         if (tracks.isEmpty()) {
             status.setText(R.string.no_audio);
             return;
