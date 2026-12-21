@@ -1,10 +1,11 @@
 # 构建产物（dist/ 里的预编译 APK 除外）
 build/
-!/dist/
-dist/
 *.apk
 *.idsig
 version.txt
+# dist/ 默认忽略，只放行预编译 Release APK
+dist/
+!dist/TingJiang-*.apk
 
 # 签名密钥（勿提交！）
 *.keystore
