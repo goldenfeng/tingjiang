@@ -32,7 +32,7 @@ if [ -z "${1:-}" ] && [ -f "$VERSION_FILE" ]; then
     echo "$NEW_VERSION" > "$VERSION_FILE"
 fi
 VARIANT="$NEW_VERSION"
-NAME="倾听v${VARIANT}"
+NAME="听讲v${VARIANT}"
 # 应用版本号（APK 元数据）：versionName = 本次产物版本；
 # versionCode 取整数形式，1.17 -> 117
 VERSION_NAME="$VARIANT"
