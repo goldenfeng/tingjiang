@@ -20,119 +20,121 @@
         android:paddingRight="16dp"
         android:paddingTop="12dp">
 
-        <LinearLayout
-            android:id="@+id/card_top"
-            android:layout_width="match_parent"
-            android:layout_height="56dp"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:background="@drawable/bg_card"
-            android:paddingLeft="12dp"
-            android:paddingRight="12dp">
-
-            <!-- 左：目录切换 + 添加目录 -->
-            <LinearLayout
-                android:id="@+id/pill_folders"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:orientation="horizontal"
-                android:gravity="center"
-                android:background="@drawable/bg_pill">
-
-                <TextView
-                    android:id="@+id/btn_folders"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:text="目录"
-                    android:gravity="center"
-                    android:drawablePadding="3dp"
-                    android:maxWidth="150dp"
-                    android:maxLines="1"
-                    android:ellipsize="middle"
-                    android:paddingLeft="14dp"
-                    android:paddingRight="12dp"
-                    android:textSize="13sp"
-                    android:textColor="@color/ios_accent"
-                    android:fontFamily="sans-serif-medium" />
-
-                <View
-                    android:id="@+id/divider_pick"
-                    android:layout_width="1dp"
-                    android:layout_height="18dp"
-                    android:background="@color/ios_divider" />
-
-                <TextView
-                    android:id="@+id/btn_pick"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:text="＋"
-                    android:gravity="center"
-                    android:paddingLeft="4dp"
-                    android:paddingRight="14dp"
-                    android:textSize="17sp"
-                    android:textColor="@color/ios_accent"
-                    android:fontFamily="sans-serif-medium" />
-            </LinearLayout>
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
-            <!-- 右：排序选择 -->
-            <LinearLayout
-                android:id="@+id/pill_sort"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:orientation="horizontal"
-                android:gravity="center"
-                android:background="@drawable/bg_pill">
-
-                <TextView
-                    android:id="@+id/btn_sort"
-                    android:layout_width="wrap_content"
-                    android:layout_height="match_parent"
-                    android:text="名称"
-                    android:gravity="center"
-                    android:paddingLeft="16dp"
-                    android:paddingRight="16dp"
-                    android:textSize="13sp"
-                    android:textColor="@color/ios_accent"
-                    android:fontFamily="sans-serif-medium" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <LinearLayout
+        <!-- 顶栏：查找（圆）· 排序（胶囊）· 目录（胶囊）· 明暗（圆，右对齐） + 搜索框浮层 -->
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
             android:clipChildren="false"
-            android:clipToPadding="false"
-            android:paddingLeft="4dp"
-            android:paddingRight="4dp"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp">
+            android:clipToPadding="false">
 
-            <TextView
-                android:id="@+id/status"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:textColor="@color/ios_text2"
-                android:textSize="12sp"
-                android:fontFamily="sans-serif"
-                android:text="" />
+            <LinearLayout
+                android:id="@+id/card_top"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:background="@drawable/bg_card"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp"
+                android:clipToPadding="false">
 
+                <!-- 查找：圆形，左对齐 -->
+                <ImageView
+                    android:id="@+id/btn_search"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
+                    android:scaleType="fitCenter"
+                    android:padding="6dp"
+                    android:src="@drawable/ic_search"
+                    android:background="@drawable/bg_circle_chip"
+                    android:contentDescription="搜索" />
+
+                <View
+                    android:layout_width="8dp"
+                    android:layout_height="1dp" />
+
+                <!-- 排序：胶囊 -->
+                <LinearLayout
+                    android:id="@+id/pill_sort"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:orientation="horizontal"
+                    android:gravity="center"
+                    android:background="@drawable/bg_pill">
+
+                    <TextView
+                        android:id="@+id/btn_sort"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:text="排序"
+                        android:gravity="center"
+                        android:paddingLeft="16dp"
+                        android:paddingRight="16dp"
+                        android:textSize="13sp"
+                        android:textColor="@color/ios_accent"
+                        android:fontFamily="sans-serif-medium" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="8dp"
+                    android:layout_height="1dp" />
+
+                <!-- 目录：胶囊 + 添加目录，占满剩余宽度（向右对齐到明暗按钮原位置） -->
+                <LinearLayout
+                    android:id="@+id/pill_folders"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_weight="1"
+                    android:orientation="horizontal"
+                    android:gravity="center"
+                    android:background="@drawable/bg_pill">
+
+                    <TextView
+                        android:id="@+id/btn_folders"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:text="目录"
+                        android:gravity="center"
+                        android:drawablePadding="3dp"
+                        android:maxLines="1"
+                        android:ellipsize="middle"
+                        android:paddingLeft="14dp"
+                        android:paddingRight="12dp"
+                        android:textSize="13sp"
+                        android:textColor="@color/ios_accent"
+                        android:fontFamily="sans-serif-medium" />
+
+                    <View
+                        android:id="@+id/divider_pick"
+                        android:layout_width="1dp"
+                        android:layout_height="18dp"
+                        android:background="@color/ios_divider" />
+
+                    <TextView
+                        android:id="@+id/btn_pick"
+                        android:layout_width="wrap_content"
+                        android:layout_height="match_parent"
+                        android:text="＋"
+                        android:gravity="center"
+                        android:paddingLeft="4dp"
+                        android:paddingRight="14dp"
+                        android:textSize="17sp"
+                        android:textColor="@color/ios_accent"
+                        android:fontFamily="sans-serif-medium" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- 搜索框浮层：展开时覆盖顶栏按钮，从左向右滑出 -->
             <EditText
                 android:id="@+id/search_input"
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="40dp"
-                android:layout_gravity="center_vertical"
-                android:layout_weight="1"
-                android:layout_marginStart="8dp"
-                android:paddingLeft="10dp"
-                android:paddingRight="10dp"
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="12dp"
+                android:layout_marginTop="8dp"
+                android:paddingLeft="14dp"
+                android:paddingRight="14dp"
                 android:hint="搜索文件名"
                 android:textColor="@color/ios_text1"
                 android:textSize="13sp"
@@ -141,31 +143,7 @@
                 android:imeOptions="actionSearch"
                 android:inputType="text"
                 android:visibility="invisible" />
-
-            <ImageView
-                android:id="@+id/btn_search"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_gravity="center_vertical"
-                android:layout_marginStart="8dp"
-                android:scaleType="fitCenter"
-                android:padding="3dp"
-                android:src="@drawable/ic_search"
-                android:background="@drawable/bg_chip"
-                android:contentDescription="搜索" />
-
-            <ImageView
-                android:id="@+id/btn_theme"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
-                android:layout_gravity="center_vertical"
-                android:layout_marginStart="8dp"
-                android:scaleType="fitCenter"
-                android:padding="3dp"
-                android:src="@drawable/ic_theme_auto"
-                android:background="@drawable/bg_chip"
-                android:contentDescription="主题切换" />
-        </LinearLayout>
+        </FrameLayout>
     </LinearLayout>
 
     <!-- 列表区（卡片）：单层容器。之前多套了一层「无背景 + clipToOutline」的 FrameLayout，
@@ -177,8 +155,10 @@
         android:layout_weight="1"
         android:layout_marginLeft="16dp"
         android:layout_marginRight="16dp"
+        android:layout_marginTop="12dp"
         android:layout_marginBottom="12dp"
         android:background="@drawable/bg_card"
+        android:clipToPadding="false"
         android:clipToOutline="true">
 
         <ListView
@@ -216,7 +196,7 @@
             android:layout_gravity="end" />
     </FrameLayout>
 
-    <!-- 悬浮底栏（播放控制）：封面背景 + 进度条 + 当前文件名 + 控制键 -->
+    <!-- 悬浮底栏（播放控制）：封面背景 + 文件总数 + 进度条 + 当前文件名 + 控制键 -->
     <FrameLayout
         android:id="@+id/player_card"
         android:layout_width="match_parent"
@@ -225,7 +205,7 @@
         android:clipToOutline="true"
         android:layout_marginLeft="16dp"
         android:layout_marginRight="16dp"
-        android:layout_marginBottom="16dp">
+        android:layout_marginBottom="12dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -233,8 +213,19 @@
             android:orientation="vertical"
             android:paddingLeft="18dp"
             android:paddingRight="18dp"
-            android:paddingTop="16dp"
-            android:paddingBottom="16dp">
+            android:paddingTop="10dp"
+            android:paddingBottom="12dp">
+
+        <!-- 文件总数：显示在进度条上方（右侧留出明暗按钮位置） -->
+        <TextView
+            android:id="@+id/track_count"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingEnd="40dp"
+            android:text=""
+            android:textColor="@color/ios_text2"
+            android:textSize="11sp"
+            android:fontFamily="sans-serif" />
 
         <SeekBar
             android:id="@+id/seek"
@@ -245,7 +236,7 @@
             android:progress="0"
             android:paddingLeft="11dp"
             android:paddingRight="11dp"
-            android:layout_marginTop="10dp"
+            android:layout_marginTop="14dp"
             android:layout_marginBottom="6dp" />
 
         <LinearLayout
@@ -343,6 +334,21 @@
                 android:background="@drawable/bg_pill" />
         </LinearLayout>
         </LinearLayout>
+
+        <!-- 明暗切换：播放栏最右上角，距上、右边缘相同 -->
+        <ImageView
+            android:id="@+id/btn_theme"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
+            android:layout_gravity="top|end"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="8dp"
+            android:scaleType="fitCenter"
+            android:padding="5dp"
+            android:src="@drawable/ic_theme_auto"
+            android:background="@drawable/bg_circle_chip"
+            android:elevation="4dp"
+            android:contentDescription="主题切换" />
     </FrameLayout>
 </LinearLayout>
 </FrameLayout>

@@ -2,8 +2,11 @@
 # 无 Gradle 的 Android 构建脚本：aapt2 -> javac -> d8 -> zipalign -> apksigner
 # 版本号规则：每次构建自动 +0.01（从 version.txt 读当前号并写回新号），
 # 大版本号升级由用户手动改 version.txt 决定。
-# 产物名 = 倾听v[版本号].apk；不带参数则用 version.txt 当前号 +0.01。
+# 产物名 = 听讲v[版本号].apk；不带参数则用 version.txt 当前号 +0.01。
+# 脚本可在工程根目录或任意上级目录调用：先定位自身所在工程根，再执行构建。
 set -e
+
+cd "$(dirname "$0")"
 
 SDK=${ANDROID_SDK_ROOT:-/opt/android-sdk}
 BT="$SDK/build-tools/34.0.0"

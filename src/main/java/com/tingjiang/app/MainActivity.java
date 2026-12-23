@@ -88,8 +88,20 @@ public class MainActivity extends Activity {
     private ListView list;
     private TextView timePos;
     private TextView timeDur;
-    private TextView status;
+    private TextView trackCount;
     private TextView btnSort;
+    private final Runnable sortLabelTimer = new Runnable() {
+        @Override
+        public void run() {
+            if (btnSort != null && !sortPopupVisible()) {
+                btnSort.setText("排序");
+            }
+        }
+    };
+
+    private boolean sortPopupVisible() {
+        return sortPopup != null && sortPopup.isShowing();
+    }
     private TextView btnFolders;
     private TextView btnPick;
     private SeekBar seek;
@@ -188,10 +200,10 @@ public class MainActivity extends Activity {
         list = (ListView) findViewById(R.id.list);
         timePos = (TextView) findViewById(R.id.time_pos);
         timeDur = (TextView) findViewById(R.id.time_dur);
-        status = (TextView) findViewById(R.id.status);
         btnTheme = (ImageView) findViewById(R.id.btn_theme);
         btnSearch = (ImageView) findViewById(R.id.btn_search);
         searchInput = (EditText) findViewById(R.id.search_input);
+        trackCount = (TextView) findViewById(R.id.track_count);
         if (btnTheme != null) {
             btnTheme.setImageResource(themeIconRes());
             btnTheme.setContentDescription(themeButtonLabel());
@@ -233,7 +245,7 @@ public class MainActivity extends Activity {
 
         currentSort = Store.loadSort(this);
         mixedSort = Store.loadMixedSort(this);
-        btnSort.setText(Store.sortLabel(this, currentSort));
+        btnSort.setText("排序");
 
         adapter = new TrackAdapter();
         list.setAdapter(adapter);
@@ -410,9 +422,6 @@ public class MainActivity extends Activity {
                 searchInput.setAlpha(1f);
                 searchInput.setVisibility(View.GONE);
             }
-            if (status != null) {
-                status.setVisibility(View.VISIBLE);
-            }
             searchFilter = "";
             restoreFullTracks();
         }
@@ -511,12 +520,13 @@ public class MainActivity extends Activity {
         // 按圆角轮廓裁剪子视图：列表项高亮滚到首/末行时，直角边会被卡片圆角切掉。
         // 注意：容器必须有自己的背景（非空 outline），否则 clipToOutline 会把子视图整个裁掉。
         listCard.setClipToOutline(true);
-        // 半透明胶囊：目录组 / 排序组 / 速度（圆角 19dp，与外框一致）
+        // 半透明胶囊：目录组（占满剩余宽度，向右延伸到明暗按钮原位置）/ 排序组 / 速度
         applyPill(findViewById(R.id.pill_folders), pill, 19f);
         applyPill(findViewById(R.id.pill_sort), pill, 19f);
         applyPill(btnSpeed, pill, 19f);
-        applyPill(btnTheme, pill, 12f);
-        applyPill(btnSearch, pill, 12f);
+        // 圆形按钮（查找 / 明暗）：明暗已移到列表卡片右上角悬浮，圆形底圆角 18dp 匹配 36dp
+        applyPill(btnSearch, pill, 18f);
+        applyPill(btnTheme, pill, 18f);
         btnTheme.setColorFilter(cText1);
         if (btnSearch != null) {
             btnSearch.setColorFilter(cText1);
@@ -532,7 +542,7 @@ public class MainActivity extends Activity {
         list.setDividerHeight(Math.max(1, Math.round(0.5f
                 * getResources().getDisplayMetrics().density)));
 
-        status.setTextColor(text2);
+        trackCount.setTextColor(text2);
         timePos.setTextColor(text2);
         timeDur.setTextColor(text2);
         if (nowTitle != null) {
@@ -667,12 +677,24 @@ public class MainActivity extends Activity {
             }
         });
 
-        // 回车收起键盘，保留已输入的词与过滤结果
+        // 回车/返回键：收起搜索框（向右收回，回到搜索图标状态）
         searchInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             @Override
             public boolean onEditorAction(TextView v, int actionId, KeyEvent e) {
                 if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
                     hideSoftInput(v);
+                    return true;
+                }
+                return false;
+            }
+        });
+        searchInput.setOnKeyListener(new View.OnKeyListener() {
+            @Override
+            public boolean onKey(View v, int keyCode, KeyEvent event) {
+                if (keyCode == KeyEvent.KEYCODE_BACK
+                        && event.getAction() == KeyEvent.ACTION_UP
+                        && searchExpanded) {
+                    closeSearch();
                     return true;
                 }
                 return false;
@@ -688,14 +710,13 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 展开：输入框占满左侧空间（隐藏 status），淡入滑入，聚焦并弹键盘。 */
+    /** 展开：搜索框从查找按钮位置向右滑出，覆盖顶栏按钮，聚焦并弹键盘。 */
     private void openSearch() {
         searchExpanded = true;
-        status.setVisibility(View.GONE);
         searchInput.setVisibility(View.VISIBLE);
         searchInput.animate().cancel();
         searchInput.setAlpha(0f);
-        searchInput.setTranslationX(dp(24));
+        searchInput.setTranslationX(-dp(36));
         searchInput.animate()
                 .alpha(1f)
                 .translationX(0f)
@@ -717,14 +738,14 @@ public class MainActivity extends Activity {
         applySearchFilter();
     }
 
-    /** 收起：滑出淡出，清空过滤，恢复 status 显示。 */
+    /** 收起：滑出淡出，清空过滤，恢复顶栏按钮。 */
     private void closeSearch() {
         searchExpanded = false;
         hideSoftInput(searchInput);
         searchInput.animate().cancel();
         searchInput.animate()
                 .alpha(0f)
-                .translationX(dp(24))
+                .translationX(-dp(36))
                 .setDuration(160)
                 .setInterpolator(new android.view.animation.AccelerateInterpolator())
                 .withEndAction(new Runnable() {
@@ -735,7 +756,6 @@ public class MainActivity extends Activity {
                             searchInput.setTranslationX(0f);
                             searchInput.setAlpha(1f);
                             searchInput.setVisibility(View.GONE);
-                            status.setVisibility(View.VISIBLE);
                         }
                     }
                 })
@@ -752,7 +772,8 @@ public class MainActivity extends Activity {
         android.graphics.drawable.GradientDrawable bg =
                 new android.graphics.drawable.GradientDrawable();
         bg.setCornerRadius(dp(10));
-        bg.setColor(isDark ? 0x1FFFFFFF : 0x10000000);
+        // 不透明底：用卡片色（与顶栏一致）盖住下方按钮
+        bg.setColor(isDark ? 0xFF1C1C1E : 0xFFF4F4F7);
         searchInput.setBackground(bg);
         searchInput.setTextColor(cText1);
         searchInput.setHintTextColor(cText2);
@@ -810,7 +831,36 @@ public class MainActivity extends Activity {
         tracks.clear();
         tracks.addAll(filtered);
         adapter.notifyDataSetChanged();
+        // 列表为空时 ListView 会显示 empty_view：搜索无匹配时改提示，不要误报「还没有选择目录」
+        if (filtered.isEmpty()) {
+            setSearchEmptyHint(filter);
+        } else {
+            restoreEmptyHint();
+            // 搜索结果：自动跳到第一个文件位置
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    if (!tracks.isEmpty()) {
+                        list.setSelectionFromTop(0, dp(8));
+                    }
+                }
+            });
+        }
         updateStatus();
+    }
+
+    private void setSearchEmptyHint(String filter) {
+        View ev = findViewById(R.id.empty_view);
+        if (ev instanceof TextView) {
+            ((TextView) ev).setText("无匹配结果\n没有找到包含「" + filter + "」的文件");
+        }
+    }
+
+    private void restoreEmptyHint() {
+        View ev = findViewById(R.id.empty_view);
+        if (ev instanceof TextView) {
+            ((TextView) ev).setText(R.string.empty_hint);
+        }
     }
 
     private void restoreFullTracks() {
@@ -818,6 +868,7 @@ public class MainActivity extends Activity {
             tracks.clear();
             tracks.addAll(allTracks);
         }
+        restoreEmptyHint();
         adapter.notifyDataSetChanged();
         updateStatus();
     }
@@ -1044,7 +1095,7 @@ public class MainActivity extends Activity {
         try {
             startActivityForResult(i, REQ_TREE);
         } catch (Throwable t) {
-            status.setText("无法打开目录选择器：" + t.getMessage());
+            trackCount.setText("无法打开目录选择器：" + t.getMessage());
         }
     }
 
@@ -1148,14 +1199,24 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    /** 目录按钮文字：最前目录名 + 数量（多目录时）；无目录显示「目录」。 */
+    /** 目录按钮文字：最前目录的最后一层目录名 + 数量（多目录时）；无目录显示「目录」。 */
     private String folderLabel() {
         java.util.List<Store.Folder> folders = Store.loadFolders(this);
         if (folders.isEmpty()) {
             return "目录";
         }
-        String first = labelOf(Uri.parse(folders.get(0).uri));
+        String first = lastSegment(labelOf(Uri.parse(folders.get(0).uri)));
         return folders.size() == 1 ? first : first + " ·" + folders.size();
+    }
+
+    /** 取路径最后一层目录名（如 /storage/emulated/0/音乐 → 音乐）。 */
+    private String lastSegment(String path) {
+        if (path == null || path.isEmpty()) {
+            return "目录";
+        }
+        int i = path.lastIndexOf('/');
+        String seg = i >= 0 ? path.substring(i + 1) : path;
+        return seg.isEmpty() ? "目录" : seg;
     }
 
     /** 目录按钮末尾挂向下箭头（切换菜单提示），色跟随强调色。 */
@@ -1807,19 +1868,19 @@ public class MainActivity extends Activity {
         // 顶栏标签：单个显示名称，多个显示数量
         if (sel.isEmpty()) {
             // 目录标签稍后由 updateStatus 统一写；先占位，避免扫到一半闪旧信息
-            status.setText("未勾选目录");
+            trackCount.setText("未勾选目录");
         } else if (sel.size() == 1) {
-            status.setText(labelOf(Uri.parse(sel.get(0).uri))
+            trackCount.setText(labelOf(Uri.parse(sel.get(0).uri))
                     + (sel.get(0).recursive ? "" : "（仅本层）"));
         } else {
-            status.setText(sel.size() + " 个目录 · "
+            trackCount.setText(sel.size() + " 个目录 · "
                     + labelOf(Uri.parse(sel.get(0).uri)) + " 等");
         }
 
         if (sel.isEmpty()) {
             tracks.clear();
             adapter.notifyDataSetChanged();
-            status.setText(R.string.no_audio);
+            trackCount.setText(R.string.no_audio);
             if (service != null) {
                 service.clearPlaylist();
             }
@@ -1829,7 +1890,7 @@ public class MainActivity extends Activity {
 
         // 逐个目录扫描（各自是否递归），按“目录列表顺序”落桶，再决定混合或分组排序
         scanning = true;
-        status.setText(R.string.scanning);
+        trackCount.setText(R.string.scanning);
         final int total = sel.size();
         final ArrayList<java.util.List<Track>> buckets =
                 new ArrayList<java.util.List<Track>>(total);
@@ -1930,7 +1991,7 @@ public class MainActivity extends Activity {
             service.setFolderKey(currentFolderKey());
         }
         if (result.isEmpty()) {
-            status.setText(R.string.no_audio);
+            trackCount.setText(R.string.no_audio);
             return;
         }
         updateStatus();
@@ -1946,7 +2007,7 @@ public class MainActivity extends Activity {
             tracks.addAll(service.getPlaylist());
             sortTracks(currentSort);
             adapter.notifyDataSetChanged();
-            status.setText("共 " + tracks.size() + " 首");
+            trackCount.setText("共 " + tracks.size() + " 首");
             return;
         }
         if (restoredOnce) {
@@ -1968,7 +2029,7 @@ public class MainActivity extends Activity {
         sortTracks(currentSort);
         service.setPlaylist(new ArrayList<Track>(tracks));
         adapter.notifyDataSetChanged();
-        status.setText("共 " + tracks.size() + " 首 · 按" + sortLabel());
+        trackCount.setText("共 " + tracks.size() + " 首 · 按" + sortLabel());
     }
 
     /** 状态栏用的排序说明：分组模式下追加“分组”提示。 */
@@ -2228,6 +2289,9 @@ public class MainActivity extends Activity {
                             applySort();
                             sortPopup.dismiss();
                             sortPopup = null;
+                            // 短暂显示具体排序标签，1.5s 后回退为「排序」
+                            ui.removeCallbacks(sortLabelTimer);
+                            ui.postDelayed(sortLabelTimer, 1500);
                         }
                     });
         }
@@ -2311,7 +2375,7 @@ public class MainActivity extends Activity {
         }
         updateStatus();
         if (tracks.isEmpty()) {
-            status.setText(R.string.no_audio);
+            trackCount.setText(R.string.no_audio);
         }
         toast("已从列表排除「" + t.name + "」");
     }
@@ -2462,16 +2526,16 @@ public class MainActivity extends Activity {
                     total++;
                 }
             }
-            status.setText(total > 0
+            trackCount.setText(total > 0
                     ? ("匹配 " + total + " / " + allTracks.size() + " · 「" + searchFilter + "」")
                     : ("无匹配「" + searchFilter + "」"));
             return;
         }
         if (tracks.isEmpty()) {
-            status.setText(R.string.no_audio);
+            trackCount.setText(R.string.no_audio);
             return;
         }
-        status.setText("共 " + tracks.size() + " 首 · 按" + sortLabel());
+        trackCount.setText("共 " + tracks.size() + " 首 · 按" + sortLabel());
     }
 
     /** 重新扫描后：若正在播放，保持当前曲目与进度；否则按当前目录组合的记忆恢复。 */
@@ -2809,7 +2873,8 @@ public class MainActivity extends Activity {
             highlighted = idx;
             adapter.notifyDataSetChanged();
             if (idx >= 0 && idx < tracks.size()) {
-                list.smoothScrollToPosition(idx);
+                // 与双击播放栏文件名跳转同一位置：滚动到顶部偏移 dp(8)
+                list.smoothScrollToPositionFromTop(idx, dp(8), 200);
             }
         }
     }
@@ -2818,8 +2883,19 @@ public class MainActivity extends Activity {
     /**
      * 点底栏文件名：名字被截断时先右→左横向滚一遍，滚完停留 2 秒复原；
      * 名字本来就完整（或没有在播放）时，沿用原来的「跳列表到该行」。
+     * 双击：列表跳转到当前播放位置。
      */
+    private long lastTitleClickTime = 0;
+
     private void onTitleClick() {
+        long now = System.currentTimeMillis();
+        if (now - lastTitleClickTime < 320) {
+            lastTitleClickTime = 0;
+            restoreTitleNow();
+            jumpToNowPlaying();
+            return;
+        }
+        lastTitleClickTime = now;
         if (titleScrolling) {
             restoreTitleNow();
             return;
