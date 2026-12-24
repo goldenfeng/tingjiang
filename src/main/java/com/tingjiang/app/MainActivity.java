@@ -112,18 +112,16 @@ public class MainActivity extends Activity {
 
     /** 主题：Store.THEME_FOLLOW_SYSTEM / THEME_LIGHT / THEME_DARK */
     private int themeMode = Store.THEME_FOLLOW_SYSTEM;
-    private ImageView btnTheme;
+    private ImageView btnThemeIcon;
+    private TextView btnThemeA;
+    private View btnTheme;
     private ImageView btnSearch;
     private EditText searchInput;
     private boolean searchExpanded;
     /** 当前生效的搜索过滤词（小写），空串 = 不过滤 */
     private String searchFilter = "";
     private FastScroller fastScroller;
-
-    // 文件名横向滚动（点一下显示全名，2 秒后复原）
-    private ValueAnimator titleAnim;
-    private Runnable titleRestore;
-    private boolean titleScrolling;
+    private long lastTrackCountClickTime = 0;
 
     // 配色板（由 isDark 计算，所有动态构建的视图统一取这里的颜色）
     private int cBg;
@@ -200,12 +198,37 @@ public class MainActivity extends Activity {
         list = (ListView) findViewById(R.id.list);
         timePos = (TextView) findViewById(R.id.time_pos);
         timeDur = (TextView) findViewById(R.id.time_dur);
-        btnTheme = (ImageView) findViewById(R.id.btn_theme);
+        btnTheme = findViewById(R.id.btn_theme);
+        btnThemeIcon = (ImageView) btnTheme.findViewById(R.id.btn_theme_icon);
+        btnThemeA = (TextView) btnTheme.findViewById(R.id.btn_theme_a);
         btnSearch = (ImageView) findViewById(R.id.btn_search);
         searchInput = (EditText) findViewById(R.id.search_input);
         trackCount = (TextView) findViewById(R.id.track_count);
+        trackCount.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                long now = System.currentTimeMillis();
+                if (now - lastTrackCountClickTime < 320) {
+                    lastTrackCountClickTime = 0;
+                    if (!tracks.isEmpty()) {
+                        list.setSelectionFromTop(0, dp(8));
+                    }
+                } else {
+                    lastTrackCountClickTime = now;
+                }
+            }
+        });
+        trackCount.setOnLongClickListener(new View.OnLongClickListener() {
+            @Override
+            public boolean onLongClick(View v) {
+                if (!tracks.isEmpty()) {
+                    list.setSelectionFromTop(0, dp(8));
+                }
+                return true;
+            }
+        });
         if (btnTheme != null) {
-            btnTheme.setImageResource(themeIconRes());
+            btnThemeIcon.setImageResource(themeIconRes());
             btnTheme.setContentDescription(themeButtonLabel());
             btnTheme.setOnClickListener(new View.OnClickListener() {
                 @Override
@@ -228,10 +251,17 @@ public class MainActivity extends Activity {
         btnSpeed = (TextView) findViewById(R.id.btn_speed);
         nowTitle = (TextView) findViewById(R.id.now_title);
         if (nowTitle != null) {
+            // 单击无功能；双击或长按 → 跳到当前播放行的列表位置
             nowTitle.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
-                    onTitleClick();
+                    long now = System.currentTimeMillis();
+                    if (now - lastTitleClickTime < 320) {
+                        lastTitleClickTime = 0;
+                        jumpToNowPlaying();
+                    } else {
+                        lastTitleClickTime = now;
+                    }
                 }
             });
             nowTitle.setOnLongClickListener(new View.OnLongClickListener() {
@@ -411,7 +441,6 @@ public class MainActivity extends Activity {
     @Override
     protected void onStop() {
         ui.removeCallbacks(refresher);
-        restoreTitleNow();
         dismissAllPopups();
         if (searchExpanded) {
             searchExpanded = false;
@@ -524,10 +553,17 @@ public class MainActivity extends Activity {
         applyPill(findViewById(R.id.pill_folders), pill, 19f);
         applyPill(findViewById(R.id.pill_sort), pill, 19f);
         applyPill(btnSpeed, pill, 19f);
-        // 圆形按钮（查找 / 明暗）：明暗已移到列表卡片右上角悬浮，圆形底圆角 18dp 匹配 36dp
+        // 圆形按钮（查找 / 明暗）：明暗已移到列表卡片右上角悬浮，圆形底圆角 18dp 匹配 28dp
         applyPill(btnSearch, pill, 18f);
         applyPill(btnTheme, pill, 18f);
-        btnTheme.setColorFilter(cText1);
+        int iconColor = cText1;
+        btnThemeIcon.setColorFilter(iconColor);
+        int aColor = isDark ? 0xFF1B1B20 : 0xFFF4F4F7;
+        boolean showA = themeMode == Store.THEME_FOLLOW_SYSTEM;
+        btnThemeA.setVisibility(showA ? View.VISIBLE : View.GONE);
+        if (btnThemeA.getVisibility() == View.VISIBLE) {
+            btnThemeA.setTextColor(aColor);
+        }
         if (btnSearch != null) {
             btnSearch.setColorFilter(cText1);
         }
@@ -545,6 +581,8 @@ public class MainActivity extends Activity {
         trackCount.setTextColor(text2);
         timePos.setTextColor(text2);
         timeDur.setTextColor(text2);
+        // 总时长加圆角浅灰底，与已播放时长区分
+        applyPill(timeDur, isDark ? 0x2EFFFFFF : 0x1F8E8E93, 6f);
         if (nowTitle != null) {
             nowTitle.setTextColor(service != null && service.getCurrentTrack() != null
                     ? text1 : text2);
@@ -576,7 +614,7 @@ public class MainActivity extends Activity {
         btnSort.setTextColor(accent);
         btnPick.setTextColor(accent);
         btnFolders.setTextColor(accent);
-        // btnTheme 图标色已在上面 setColorFilter 处理
+        // btnThemeIcon 图标色已在上面 setColorFilter 处理
         if (fastScroller != null) {
             fastScroller.setDark(isDark);
         }
@@ -1996,6 +2034,26 @@ public class MainActivity extends Activity {
         }
         updateStatus();
         keepPlayingOrResume();
+        jumpListToPlaying();
+    }
+
+    /** 列表数据加载后，默认滚动到正在播放的文件所在行。 */
+    private void jumpListToPlaying() {
+        if (service == null || list == null || tracks.isEmpty()) {
+            return;
+        }
+        final int idx = service.getIndex();
+        if (idx < 0 || idx >= tracks.size()) {
+            return;
+        }
+        highlighted = idx;
+        adapter.notifyDataSetChanged();
+        list.post(new Runnable() {
+            @Override
+            public void run() {
+                list.setSelectionFromTop(idx, dp(8));
+            }
+        });
     }
 
     private void restoreAndLoad() {
@@ -2008,6 +2066,7 @@ public class MainActivity extends Activity {
             sortTracks(currentSort);
             adapter.notifyDataSetChanged();
             trackCount.setText("共 " + tracks.size() + " 首");
+            jumpListToPlaying();
             return;
         }
         if (restoredOnce) {
@@ -2319,8 +2378,8 @@ public class MainActivity extends Activity {
     private void showTrackMenu(View anchor, final int position) {
         final Track t = tracks.get(position);
         final View popupView = LayoutInflater.from(this).inflate(R.layout.popup_track, null);
-        final int[] ids = {R.id.trk_0, R.id.trk_1, R.id.trk_2};
-        final String[] labels = {"从当前列表排除", "重命名", "拖动自定义排序"};
+        final int[] ids = {R.id.trk_0, R.id.trk_1, R.id.trk_2, R.id.trk_3};
+        final String[] labels = {"从当前列表排除", "拖动自定义排序", "重命名", "文件信息"};
 
         dismissAllPopups();
         final PopupWindow pop = buildListPopup(anchor, popupView, ids, labels, -1,
@@ -2339,7 +2398,7 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(View v) {
                         pop.dismiss();
-                        showRenameDialog(t, position);
+                        activateCustomSort();
                     }
                 });
         ((TextView) popupView.findViewById(ids[2])).setOnClickListener(
@@ -2347,10 +2406,144 @@ public class MainActivity extends Activity {
                     @Override
                     public void onClick(View v) {
                         pop.dismiss();
-                        activateCustomSort();
+                        showRenameDialog(t, position);
+                    }
+                });
+        ((TextView) popupView.findViewById(ids[3])).setOnClickListener(
+                new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        pop.dismiss();
+                        showFileInfoDialog(t);
                     }
                 });
         trackPopup = pop;
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes < 0) return "未知";
+        if (bytes < 1024) return bytes + " B";
+        double kb = bytes / 1024.0;
+        if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb);
+        double mb = kb / 1024.0;
+        if (mb < 1024) return String.format(Locale.US, "%.2f MB", mb);
+        return String.format(Locale.US, "%.2f GB", mb / 1024.0);
+    }
+
+    /** 用户可见目录路径，如 /music/good、/download、/document/record。 */
+    private String folderOfTrack(Track t) {
+        String path = null;
+        try {
+            String id = DocumentsContract.getTreeDocumentId(Uri.parse(t.uri));
+            int c = id.indexOf(':');
+            String p = c >= 0 ? id.substring(c + 1) : id;
+            if (p != null) {
+                while (p.startsWith("/")) p = p.substring(1);
+                while (p.endsWith("/")) p = p.substring(0, p.length() - 1);
+            }
+            path = p == null ? "" : p;
+            if (t.folder != null && !t.folder.isEmpty()) {
+                path = path.isEmpty() ? t.folder : path + "/" + t.folder;
+            }
+        } catch (Throwable ignored) {
+            path = t.folder == null ? "" : t.folder;
+        }
+        return "/" + path;
+    }
+
+    private void addInfoRow(LinearLayout rows, String label, String value,
+                            boolean strong) {
+        TextView lv = new TextView(this);
+        android.widget.LinearLayout.LayoutParams lp = new android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(10);
+        lv.setLayoutParams(lp);
+        lv.setText(label);
+        lv.setTextSize(12);
+        lv.setTextColor(cText2);
+        lv.setTextDirection(View.TEXT_DIRECTION_LOCALE);
+        lv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        rows.addView(lv);
+
+        TextView vv = new TextView(this);
+        android.widget.LinearLayout.LayoutParams vp = new android.widget.LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vp.topMargin = dp(2);
+        vv.setLayoutParams(vp);
+        vv.setText(value);
+        vv.setTextSize(15);
+        if (strong) vv.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.NORMAL));
+        vv.setTextColor(cText1);
+        vv.setTextDirection(View.TEXT_DIRECTION_LOCALE);
+        vv.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+        vv.setLineSpacing(dp(2), 1f);
+        rows.addView(vv);
+    }
+
+    private void showFileInfoDialog(final Track t) {
+        final Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setContentView(R.layout.dialog_file_info);
+        themeDialogCard(d);
+
+        ((TextView) d.findViewById(R.id.fi_title)).setTextColor(cText1);
+        ((TextView) d.findViewById(R.id.fi_ok)).setTextColor(cAccent);
+
+        // 大小 / MIME
+        long size = -1;
+        String mime = null;
+        try {
+            Uri u = Uri.parse(t.uri);
+            mime = getContentResolver().getType(u);
+            android.database.Cursor c = getContentResolver().query(
+                    u, new String[]{android.provider.OpenableColumns.SIZE}, null, null, null);
+            if (c != null) {
+                try {
+                    if (c.moveToFirst()) {
+                        int ci = c.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                        if (ci >= 0 && !c.isNull(ci)) size = c.getLong(ci);
+                    }
+                } finally {
+                    c.close();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        String time = t.lastModified > 0
+                ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+                        .format(new java.util.Date(t.lastModified))
+                : "未知";
+        int dot = t.name.lastIndexOf('.');
+        String ext = dot > 0 ? t.name.substring(dot + 1).toUpperCase(Locale.US) : "无扩展名";
+        if (mime != null) ext = ext + " (" + mime + ")";
+
+        LinearLayout rows = (LinearLayout) d.findViewById(R.id.fi_rows);
+        rows.removeAllViews();
+        addInfoRow(rows, "文件名", t.name, true);
+        addInfoRow(rows, "大小", formatSize(size), false);
+        addInfoRow(rows, "修改时间", time, false);
+        addInfoRow(rows, "类型", ext, false);
+        addInfoRow(rows, "所在目录", folderOfTrack(t), false);
+        addInfoRow(rows, "歌词", t.lyricsUri != null ? "有同名 .lrc 歌词文件" : "无同名 .lrc 歌词文件", false);
+
+        d.findViewById(R.id.fi_ok).setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.62f);
+            w.setGravity(android.view.Gravity.CENTER);
+            int sw = getResources().getDisplayMetrics().widthPixels;
+            w.setLayout(Math.round(sw * 0.86f), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.show();
     }
 
     private void excludeTrack(Track t, int position) {
@@ -2401,6 +2594,23 @@ public class MainActivity extends Activity {
         input.setTextColor(cText1);
         input.setHintTextColor(isDark ? 0xFF7C7C82 : 0xFF9A9AA2);
         applyGlass(input, isDark ? 0xFF3A3A3C : 0x0F000000, 10f);
+        // 多行自动换行显示完整文件名；禁止输入换行
+        input.setSingleLine(false);
+        input.setMaxLines(99);
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                for (int i = s.length() - 1; i >= 0; i--) {
+                    if (s.charAt(i) == '\n' || s.charAt(i) == '\r') {
+                        s.delete(i, i + 1);
+                    }
+                }
+            }
+        });
         input.setText(base);
         try {
             input.setSelection(base.length());
@@ -2860,9 +3070,6 @@ public class MainActivity extends Activity {
             Track cur = service.getCurrentTrack();
             String title = cur == null ? "未在播放" : cur.name;
             if (!title.contentEquals(nowTitle.getText())) {
-                if (titleScrolling) {
-                    restoreTitleNow();
-                }
                 nowTitle.setText(title);
             }
             nowTitle.setTextColor(cur == null ? cText2 : cText1);
@@ -2873,136 +3080,13 @@ public class MainActivity extends Activity {
             highlighted = idx;
             adapter.notifyDataSetChanged();
             if (idx >= 0 && idx < tracks.size()) {
-                // 与双击播放栏文件名跳转同一位置：滚动到顶部偏移 dp(8)
-                list.smoothScrollToPositionFromTop(idx, dp(8), 200);
+                list.setSelectionFromTop(idx, dp(8));
             }
         }
     }
 
-    /** 点底栏文件名：把列表滚到当前播放的那一行（该行本身已有紫色高亮）。 */
-    /**
-     * 点底栏文件名：名字被截断时先右→左横向滚一遍，滚完停留 2 秒复原；
-     * 名字本来就完整（或没有在播放）时，沿用原来的「跳列表到该行」。
-     * 双击：列表跳转到当前播放位置。
-     */
+    /** 底栏文件名双击判定时间戳。 */
     private long lastTitleClickTime = 0;
-
-    private void onTitleClick() {
-        long now = System.currentTimeMillis();
-        if (now - lastTitleClickTime < 320) {
-            lastTitleClickTime = 0;
-            restoreTitleNow();
-            jumpToNowPlaying();
-            return;
-        }
-        lastTitleClickTime = now;
-        if (titleScrolling) {
-            restoreTitleNow();
-            return;
-        }
-        Track cur = service == null ? null : service.getCurrentTrack();
-        if (cur == null || nowTitle == null) {
-            jumpToNowPlaying();
-            return;
-        }
-        int avail = nowTitle.getWidth() - nowTitle.getPaddingLeft()
-                - nowTitle.getPaddingRight();
-        float need = nowTitle.getPaint().measureText(cur.name);
-        if (avail <= 0 || need <= avail + dp(2)) {
-            jumpToNowPlaying();
-            return;
-        }
-        startTitleScroll(cur.name);
-    }
-
-    private void startTitleScroll(String name) {
-        if (titleAnim != null) {
-            titleAnim.cancel();
-            titleAnim = null;
-        }
-        titleScrolling = true;
-        nowTitle.setSelected(false);
-        nowTitle.setSingleLine(true);
-        nowTitle.setEllipsize(null);
-        nowTitle.setHorizontallyScrolling(true);
-        nowTitle.setText(name);
-        nowTitle.post(new Runnable() {
-            @Override
-            public void run() {
-                if (!titleScrolling) {
-                    return;
-                }
-                android.text.Layout lay = nowTitle.getLayout();
-                if (lay == null) {
-                    restoreTitleNow();
-                    return;
-                }
-                int textW = (int) Math.ceil(lay.getLineWidth(0));
-                int viewW = nowTitle.getWidth() - nowTitle.getPaddingLeft()
-                        - nowTitle.getPaddingRight();
-                final int maxScroll = Math.max(0, textW - viewW);
-                if (maxScroll <= 0) {
-                    restoreTitleNow();
-                    return;
-                }
-                int speedPxPerSec = Math.max(dp(45), 1);
-                int dur = Math.max(700, Math.min(9000,
-                        (int) (1000L * maxScroll / speedPxPerSec)));
-                titleAnim = ValueAnimator.ofInt(0, maxScroll);
-                titleAnim.setDuration(dur);
-                titleAnim.setInterpolator(new android.view.animation.LinearInterpolator());
-                titleAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-                    @Override
-                    public void onAnimationUpdate(ValueAnimator a) {
-                        nowTitle.scrollTo((Integer) a.getAnimatedValue(), 0);
-                    }
-                });
-                titleAnim.addListener(new AnimatorListenerAdapter() {
-                    @Override
-                    public void onAnimationEnd(Animator a) {
-                        if (!titleScrolling) {
-                            return;
-                        }
-                        titleRestore = new Runnable() {
-                            @Override
-                            public void run() {
-                                restoreTitleNow();
-                            }
-                        };
-                        ui.postDelayed(titleRestore, 2000);
-                    }
-                });
-                titleAnim.start();
-            }
-        });
-    }
-
-    /** 把文件名恢复成单行省略号显示（滚动状态归零）。 */
-    private void restoreTitleNow() {
-        boolean was = titleScrolling;
-        titleScrolling = false;
-        if (titleRestore != null) {
-            ui.removeCallbacks(titleRestore);
-            titleRestore = null;
-        }
-        if (titleAnim != null) {
-            titleAnim.cancel();
-            titleAnim = null;
-        }
-        if (nowTitle == null) {
-            return;
-        }
-        nowTitle.scrollTo(0, 0);
-        nowTitle.setSelected(false);
-        nowTitle.setHorizontallyScrolling(false);
-        nowTitle.setSingleLine(true);
-        nowTitle.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
-        if (was) {
-            Track cur = service == null ? null : service.getCurrentTrack();
-            nowTitle.setText(cur == null ? "未在播放" : cur.name);
-            nowTitle.setTextColor(cur == null ? cText2 : cText1);
-        }
-    }
 
     private void jumpToNowPlaying() {
         if (service == null) {
@@ -3024,7 +3108,7 @@ public class MainActivity extends Activity {
             toast("该文件不在当前列表中");
             return;
         }
-        list.smoothScrollToPositionFromTop(idx, dp(8), 200);
+        list.setSelectionFromTop(idx, dp(8));
     }
 
     private int textColorForControls() {
@@ -3094,8 +3178,10 @@ public class MainActivity extends Activity {
             }
             ((TextView) v.findViewById(R.id.item_index)).setText(String.valueOf(position + 1));
             ((TextView) v.findViewById(R.id.item_name)).setText(t.name);
-            ((TextView) v.findViewById(R.id.item_folder))
-                    .setText(t.folder.isEmpty() ? "根目录" : t.folder);
+            TextView folderView = (TextView) v.findViewById(R.id.item_folder);
+            boolean hasFolder = t.folder != null && !t.folder.isEmpty();
+            folderView.setText(hasFolder ? t.folder : "");
+            folderView.setVisibility(hasFolder ? View.VISIBLE : View.GONE);
             v.setTranslationY(0f);
             v.setVisibility(dragOrigIndex == position ? View.INVISIBLE : View.VISIBLE);
             boolean active = position == serviceIndex();
