@@ -353,25 +353,22 @@
         </LinearLayout>
         </LinearLayout>
 
-        <!-- 明暗切换（已隐藏，保留 id 供代码引用） -->
+        <!-- 明暗切换：仅图案、无外框，悬浮于播放栏右上角 -->
         <FrameLayout
             android:id="@+id/btn_theme"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
             android:layout_gravity="top|end"
-            android:layout_marginTop="8dp"
-            android:layout_marginEnd="8dp"
-            android:background="@drawable/bg_circle_chip"
-            android:elevation="4dp"
-            android:contentDescription="主题切换"
-            android:visibility="gone">
+            android:layout_marginTop="4dp"
+            android:layout_marginEnd="4dp"
+            android:contentDescription="主题切换">
 
             <ImageView
                 android:id="@+id/btn_theme_icon"
-                android:layout_width="28dp"
-                android:layout_height="28dp"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
                 android:scaleType="fitCenter"
-                android:padding="5dp"
+                android:padding="1dp"
                 android:src="@drawable/ic_theme_auto" />
 
             <TextView

@@ -88,6 +88,8 @@ public class MainActivity extends Activity {
     private ListView list;
     private TextView timePos;
     private TextView timeDur;
+    private int lastTimePad1 = -1;
+    private int lastTimePad2 = -1;
     private TextView trackCount;
     private TextView btnSort;
     private final Runnable sortLabelTimer = new Runnable() {
@@ -366,6 +368,7 @@ public class MainActivity extends Activity {
                 if (fromUser && service != null) {
                     int d = service.getDurationMs();
                     timePos.setText(formatTime((int) (d * (progress / 1000.0))));
+                    alignTimeColons();
                 }
             }
 
@@ -555,7 +558,8 @@ public class MainActivity extends Activity {
         applyPill(btnSpeed, pill, 19f);
         // 圆形按钮（查找 / 明暗）：明暗已移到列表卡片右上角悬浮，圆形底圆角 18dp 匹配 28dp
         applyPill(btnSearch, pill, 18f);
-        applyPill(btnTheme, pill, 18f);
+        // 明暗按钮去掉外框/底色，只保留右上角图案
+        btnTheme.setBackground(null);
         int iconColor = cText1;
         btnThemeIcon.setColorFilter(iconColor);
         int aColor = isDark ? 0xFF1B1B20 : 0xFFF4F4F7;
@@ -3050,6 +3054,29 @@ public class MainActivity extends Activity {
     };
     // ---------------------------------------------------------------- 状态刷新 / 小工具
 
+    /** 让已播放时间与总时长的第一个冒号在水平方向对齐（按各自冒号前文字宽度补 padding）。 */
+    private void alignTimeColons() {
+        if (timePos == null || timeDur == null) return;
+        String s1 = timePos.getText().toString();
+        String s2 = timeDur.getText().toString();
+        int i1 = s1.indexOf(':');
+        int i2 = s2.indexOf(':');
+        if (i1 < 0 || i2 < 0) return;
+        android.graphics.Paint p = timePos.getPaint();
+        float w1 = p.measureText(s1, 0, i1);
+        float w2 = p.measureText(s2, 0, i2);
+        float max = Math.max(w1, w2);
+        int base = dp(5);
+        int pad1 = base + Math.round(max - w1);
+        int pad2 = base + Math.round(max - w2);
+        if (pad1 != lastTimePad1 || pad2 != lastTimePad2) {
+            lastTimePad1 = pad1;
+            lastTimePad2 = pad2;
+            timePos.setPadding(pad1, timePos.getPaddingTop(), base, timePos.getPaddingBottom());
+            timeDur.setPadding(pad2, timeDur.getPaddingTop(), base, timeDur.getPaddingBottom());
+        }
+    }
+
     private void refreshUi() {
         if (service == null) {
             return;
@@ -3063,6 +3090,7 @@ public class MainActivity extends Activity {
             seek.setProgress(dur > 0 ? (int) (1000L * pos / dur) : 0);
             timePos.setText(formatTime(pos));
         }
+        alignTimeColons();
         btnPlay.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
         btnPlay.setColorFilter(textColorForControls());
 
