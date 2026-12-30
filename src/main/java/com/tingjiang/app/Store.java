@@ -27,6 +27,8 @@ public final class Store {
 
     public static final String KEY_EXCLUDED = "excluded_uris";
     public static final String KEY_CUSTOM_ORDER = "custom_order";
+    /** 远端目录（WebDAV/Samba）：type \0 base \0 user \0 加密后的密码 \0 是否递归。 */
+    private static final String KEY_REMOTE_FOLDERS = "remote_folders";
 
     public static final int THEME_FOLLOW_SYSTEM = 0;
     public static final int THEME_LIGHT = 1;
@@ -252,6 +254,140 @@ public final class Store {
             }
         }
         get(c).edit().putString(KEY_ACTIVE_FOLDERS, sb.toString()).apply();
+    }
+
+    // ------------------------------------------------------------ 远端目录
+
+    /** 一个远端目录：WebDAV(type=1) / Samba(type=2) + 地址 + 账号密码 + 是否递归。 */
+    public static final class RemoteFolder {
+        public final String base;
+        public final String user;
+        public final String pass;
+        public final boolean recursive;
+        public final int type;
+
+        public RemoteFolder(String base, String user, String pass, boolean recursive, int type) {
+            this.base = base;
+            this.user = user == null ? "" : user;
+            this.pass = pass == null ? "" : pass;
+            this.recursive = recursive;
+            this.type = type;
+        }
+    }
+
+    /** 远端目录列表（保持添加顺序）。密码落盘前用 Keystore 里的 AES 密钥加密。 */
+    public static java.util.List<RemoteFolder> loadRemoteFolders(Context c) {
+        java.util.List<RemoteFolder> out = new java.util.ArrayList<RemoteFolder>();
+        String raw = get(c).getString(KEY_REMOTE_FOLDERS, "");
+        if (raw == null || raw.isEmpty()) {
+            return out;
+        }
+        for (String line : raw.split("\n")) {
+            if (line == null || line.isEmpty()) {
+                continue;
+            }
+            String[] parts = line.split("\u0000", -1);
+            if (parts.length < 5) {
+                continue;
+            }
+            int type;
+            try {
+                type = Integer.parseInt(parts[0]);
+            } catch (Throwable t) {
+                type = 0;
+            }
+            out.add(new RemoteFolder(parts[1], parts[2], decrypt(parts[3]), "1".equals(parts[4]), type));
+        }
+        return out;
+    }
+
+    public static void saveRemoteFolders(Context c, java.util.List<RemoteFolder> list) {
+        StringBuilder sb = new StringBuilder();
+        if (list != null) {
+            for (RemoteFolder f : list) {
+                if (f == null || f.base == null || f.base.isEmpty()) {
+                    continue;
+                }
+                if (sb.length() > 0) {
+                    sb.append('\n');
+                }
+                sb.append(f.type).append('\u0000')
+                  .append(f.base).append('\u0000')
+                  .append(f.user == null ? "" : f.user).append('\u0000')
+                  .append(encrypt(f.pass)).append('\u0000')
+                  .append(f.recursive ? '1' : '0');
+            }
+        }
+        get(c).edit().putString(KEY_REMOTE_FOLDERS, sb.toString()).apply();
+    }
+
+    // ---- 密码加密：Android Keystore 里的 AES/GCM 密钥，App 私有，其他 App/备份都拿不到明文 ----
+
+    private static final String KEYSTORE = "AndroidKeyStore";
+    private static final String KEY_ALIAS = "tj_remote_pw_v1";
+    private static final String ENC_PREFIX = "v1:";
+
+    private static javax.crypto.SecretKey secretKey() throws Exception {
+        java.security.KeyStore ks = java.security.KeyStore.getInstance(KEYSTORE);
+        ks.load(null);
+        if (ks.containsAlias(KEY_ALIAS)) {
+            java.security.Key k = ks.getKey(KEY_ALIAS, null);
+            if (k instanceof javax.crypto.SecretKey) {
+                return (javax.crypto.SecretKey) k;
+            }
+        }
+        javax.crypto.KeyGenerator kg = javax.crypto.KeyGenerator.getInstance(
+                android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
+        kg.init(new android.security.keystore.KeyGenParameterSpec.Builder(KEY_ALIAS,
+                android.security.keystore.KeyProperties.PURPOSE_ENCRYPT
+                        | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(
+                        android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build());
+        return kg.generateKey();
+    }
+
+    private static String encrypt(String plain) {
+        if (plain == null || plain.isEmpty()) {
+            return "";
+        }
+        try {
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.ENCRYPT_MODE, secretKey());
+            byte[] iv = c.getIV();
+            byte[] ct = c.doFinal(plain.getBytes("UTF-8"));
+            return ENC_PREFIX + android.util.Base64.encodeToString(iv, android.util.Base64.NO_WRAP)
+                    + ":" + android.util.Base64.encodeToString(ct, android.util.Base64.NO_WRAP);
+        } catch (Throwable t) {
+            // Keystore 异常时不能把密码写坏：退回明文（老格式，读取时会原样返回）
+            return plain;
+        }
+    }
+
+    private static String decrypt(String stored) {
+        if (stored == null || stored.isEmpty()) {
+            return "";
+        }
+        if (!stored.startsWith(ENC_PREFIX)) {
+            return stored; // 旧版本存的明文
+        }
+        try {
+            String body = stored.substring(ENC_PREFIX.length());
+            int sep = body.indexOf(':');
+            if (sep <= 0) {
+                return "";
+            }
+            byte[] iv = android.util.Base64.decode(body.substring(0, sep), android.util.Base64.NO_WRAP);
+            byte[] ct = android.util.Base64.decode(body.substring(sep + 1), android.util.Base64.NO_WRAP);
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(javax.crypto.Cipher.DECRYPT_MODE, secretKey(),
+                    new javax.crypto.spec.GCMParameterSpec(128, iv));
+            return new String(c.doFinal(ct), "UTF-8");
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     // ---------------------------------------------------- 每个目录的播放记忆

@@ -315,7 +315,7 @@ public class MainActivity extends Activity {
         findViewById(R.id.btn_pick).setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                pickFolder();
+                showAddSourcePopup();
             }
         });
 
@@ -1313,13 +1313,17 @@ public class MainActivity extends Activity {
         for (Store.Folder f : Store.loadFolders(this)) {
             all.add(f.uri);
         }
+        for (Store.RemoteFolder f : Store.loadRemoteFolders(this)) {
+            all.add(keyOfRemote(f.type, f.base));
+        }
         return all;
     }
 
     /** 目录切换按钮下方弹菜单：已添加目录可单/多选，勾选后列表实时更新。 */
     private void showFoldersPopup(View anchor) {
         final java.util.List<Store.Folder> folders = Store.loadFolders(this);
-        if (folders.isEmpty()) {
+        final java.util.List<Store.RemoteFolder> remotes = Store.loadRemoteFolders(this);
+        if (folders.isEmpty() && remotes.isEmpty()) {
             toast("还没有添加目录，先点「添加」选择目录");
             return;
         }
@@ -1354,6 +1358,7 @@ public class MainActivity extends Activity {
         rows.setClipToPadding(false);
         final Set<View> deleted = new HashSet<View>();
         populateFolderRows(rows, folders, picked, deleted);
+        populateRemoteRows(rows, remotes, picked, anchor);
 
         dismissAllPopups();
         final PopupWindow pop = new PopupWindow(popupView,
@@ -1922,20 +1927,34 @@ public class MainActivity extends Activity {
                 sel.add(f);
             }
         }
-
-        // 顶栏标签：单个显示名称，多个显示数量
-        if (sel.isEmpty()) {
-            // 目录标签稍后由 updateStatus 统一写；先占位，避免扫到一半闪旧信息
-            trackCount.setText("未勾选目录");
-        } else if (sel.size() == 1) {
-            trackCount.setText(labelOf(Uri.parse(sel.get(0).uri))
-                    + (sel.get(0).recursive ? "" : "（仅本层）"));
-        } else {
-            trackCount.setText(sel.size() + " 个目录 · "
-                    + labelOf(Uri.parse(sel.get(0).uri)) + " 等");
+        java.util.List<Store.RemoteFolder> selRemote =
+                new java.util.ArrayList<Store.RemoteFolder>();
+        for (Store.RemoteFolder f : Store.loadRemoteFolders(this)) {
+            if (active.contains(keyOfRemote(f.type, f.base))) {
+                selRemote.add(f);
+            }
         }
 
-        if (sel.isEmpty()) {
+        final int total = sel.size() + selRemote.size();
+        // 顶栏标签：单个显示名称，多个显示数量
+        if (total == 0) {
+            // 目录标签稍后由 updateStatus 统一写；先占位，避免扫到一半闪旧信息
+            trackCount.setText("未勾选目录");
+        } else if (total == 1) {
+            if (sel.size() == 1) {
+                trackCount.setText(labelOf(Uri.parse(sel.get(0).uri))
+                        + (sel.get(0).recursive ? "" : "（仅本层）"));
+            } else {
+                Store.RemoteFolder rf = selRemote.get(0);
+                trackCount.setText(remoteLabelOf(rf) + (rf.recursive ? "" : "（仅本层）"));
+            }
+        } else {
+            String first = sel.isEmpty() ? remoteLabelOf(selRemote.get(0))
+                    : labelOf(Uri.parse(sel.get(0).uri));
+            trackCount.setText(total + " 个目录 · " + first + " 等");
+        }
+
+        if (total == 0) {
             tracks.clear();
             allTracks.clear();
             adapter.notifyDataSetChanged();
@@ -1950,7 +1969,6 @@ public class MainActivity extends Activity {
         // 逐个目录扫描（各自是否递归），按“目录列表顺序”落桶，再决定混合或分组排序
         scanning = true;
         trackCount.setText(R.string.scanning);
-        final int total = sel.size();
         final ArrayList<java.util.List<Track>> buckets =
                 new ArrayList<java.util.List<Track>>(total);
         for (int i = 0; i < total; i++) {
@@ -1960,6 +1978,7 @@ public class MainActivity extends Activity {
                 new java.util.concurrent.atomic.AtomicInteger(0);
         final java.util.concurrent.atomic.AtomicInteger lostPerm =
                 new java.util.concurrent.atomic.AtomicInteger(0);
+        final StringBuilder remoteFail = new StringBuilder();
         final Runnable finish = new Runnable() {
             @Override
             public void run() {
@@ -1976,13 +1995,16 @@ public class MainActivity extends Activity {
                     // 之前这里静默跳过，用户只会觉得"文件莫名变少了"
                     toast("有 " + lostPerm.get() + " 个目录的访问权限已失效，请重新选择该目录授权");
                 }
+                if (remoteFail.length() > 0) {
+                    toast(remoteFail.toString());
+                }
                 if (pendingReload) {
                     pendingReload = false;
                     loadActiveFolders();
                 }
             }
         };
-        for (int bi = 0; bi < total; bi++) {
+        for (int bi = 0; bi < sel.size(); bi++) {
             final Store.Folder f = sel.get(bi);
             final int bucketIndex = bi;
             final Uri u = Uri.parse(f.uri);
@@ -2006,8 +2028,49 @@ public class MainActivity extends Activity {
                 }
             });
         }
-        if (total == 0) {
-            finish.run();
+        for (int ri = 0; ri < selRemote.size(); ri++) {
+            final Store.RemoteFolder rf = selRemote.get(ri);
+            final int bucketIndex = sel.size() + ri;
+            MediaScanner.scanRemote(rf, new MediaScanner.RemoteCallback() {
+                @Override
+                public void onDone(java.util.List<Track> list,
+                                   java.util.Map<String, String> lyrics,
+                                   int errorCount, String lastError) {
+                    for (Track t : list) {
+                        String lrc = lyrics.get(t.uri);
+                        if (lrc != null) {
+                            t.lyricsUri = lrc;
+                        }
+                    }
+                    if (list.isEmpty() && errorCount > 0) {
+                        String msg = remoteLabelOf(rf) + " 扫描失败"
+                                + (lastError == null || lastError.isEmpty() ? "" : "：" + lastError);
+                        if (remoteFail.length() > 0) {
+                            remoteFail.append('\n');
+                        }
+                        remoteFail.append(msg);
+                    }
+                    synchronized (buckets) {
+                        buckets.set(bucketIndex, list);
+                    }
+                    if (doneCount.incrementAndGet() == total) {
+                        finish.run();
+                    }
+                }
+            }, new MediaScanner.ScanProgress() {
+                @Override
+                public void onProgress(int count, String path) {
+                    if (!scanning || isFinishing()) {
+                        return;
+                    }
+                    String name = remoteLabelOf(rf);
+                    if (path != null && !path.isEmpty()) {
+                        String p = path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
+                        name = name + "/" + p;
+                    }
+                    trackCount.setText("正在扫描 " + name + "… 已发现 " + count + " 个文件");
+                }
+            });
         }
     }
 
@@ -2271,6 +2334,16 @@ public class MainActivity extends Activity {
             }
             sb.append(f.uri).append(f.recursive ? '1' : '0');
         }
+        // 远端目录也参与记忆键，否则切远端目录会互相串进度
+        java.util.List<Store.RemoteFolder> remoteSel = new java.util.ArrayList<Store.RemoteFolder>();
+        for (Store.RemoteFolder f : Store.loadRemoteFolders(this)) {
+            if (active.contains(keyOfRemote(f.type, f.base))) {
+                remoteSel.add(f);
+            }
+        }
+        if (!remoteSel.isEmpty()) {
+            sb.append("||").append(remoteKeyFor(remoteSel));
+        }
         return sb.toString();
     }
 
@@ -2328,6 +2401,457 @@ public class MainActivity extends Activity {
         } catch (Throwable t) {
             return String.valueOf(tree);
         }
+    }
+
+    // ---------------------------------------------------------------- 远端目录
+
+    private String keyOfRemote(int type, String base) {
+        return (type == Track.SRC_WEBDAV ? "webdav:" : "smb:") + base;
+    }
+
+    /** 「＋」按钮：先选来源类型（本地目录 / WebDAV / Samba）。 */
+    private void showAddSourcePopup() {
+        final View popupView = LayoutInflater.from(this).inflate(R.layout.dialog_add_source, null);
+        final View card = popupView.findViewById(R.id.card_add_source);
+        TextView local = (TextView) card.findViewById(R.id.add_source_local);
+        TextView webdav = (TextView) card.findViewById(R.id.add_source_webdav);
+        TextView smb = (TextView) card.findViewById(R.id.add_source_smb);
+        local.setTextColor(cText1);
+        webdav.setTextColor(cText1);
+        smb.setTextColor(cText1);
+        final int[] ids = {R.id.add_source_local, R.id.add_source_webdav, R.id.add_source_smb};
+        final String[] labels = {"本地目录", "WebDAV", "Samba"};
+        dismissAllPopups();
+        final PopupWindow pop = buildListPopup(btnPick, popupView, ids, labels, -1,
+                true, false, 0, null);
+        local.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pop.dismiss();
+                pickFolder();
+            }
+        });
+        webdav.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pop.dismiss();
+                showRemoteDialog(Track.SRC_WEBDAV, null, null);
+            }
+        });
+        smb.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pop.dismiss();
+                showRemoteDialog(Track.SRC_SMB, null, null);
+            }
+        });
+        trackPopup = pop;
+    }
+
+    /** 添加/编辑远端目录的对话框。existing 非空表示编辑。 */
+    private void showRemoteDialog(final int type, final Store.RemoteFolder existing,
+                                  final View anchor) {
+        final boolean webdav = type == Track.SRC_WEBDAV;
+        final Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        d.setContentView(R.layout.dialog_remote_add);
+        themeDialogCard(d);
+
+        TextView title = (TextView) d.findViewById(R.id.remote_add_title);
+        title.setTextColor(cText1);
+        title.setText((existing != null ? "编辑 " : "添加 ") + (webdav ? "WebDAV 目录" : "Samba 目录"));
+        TextView hint = (TextView) d.findViewById(R.id.remote_add_hint);
+        hint.setTextColor(cText2);
+        hint.setText(webdav ? "例如 http://nas:8096/music 或 https://host/dav/music"
+                : "例如 192.168.1.10/music（host/share）");
+
+        final EditText uriIn = (EditText) d.findViewById(R.id.remote_add_uri);
+        final EditText userIn = (EditText) d.findViewById(R.id.remote_add_user);
+        final EditText passIn = (EditText) d.findViewById(R.id.remote_add_pass);
+        final CheckBox recBox = (CheckBox) d.findViewById(R.id.remote_add_recursive);
+        EditText[] inputs = {uriIn, userIn, passIn};
+        for (EditText e : inputs) {
+            e.setTextColor(cText1);
+            e.setHintTextColor(cText2);
+            e.setBackground(null);
+        }
+        userIn.setHint(webdav ? "用户名（可空=匿名）" : "SMB 用户名");
+        passIn.setHint("密码（加密保存）");
+        recBox.setChecked(true);
+        if (existing != null) {
+            uriIn.setText(existing.base);
+            userIn.setText(existing.user);
+            passIn.setText(existing.pass);
+            recBox.setChecked(existing.recursive);
+        }
+        recBox.setTextColor(cText1);
+        recBox.setButtonTintList(android.content.res.ColorStateList.valueOf(cAccent));
+        final TextView status = (TextView) d.findViewById(R.id.remote_add_status);
+        status.setTextColor(cText2);
+        android.widget.Button cancel = (android.widget.Button) d.findViewById(R.id.remote_add_cancel);
+        final android.widget.Button test = (android.widget.Button) d.findViewById(R.id.remote_add_test);
+        android.widget.Button ok = (android.widget.Button) d.findViewById(R.id.remote_add_btn);
+        cancel.setTextColor(cText2);
+        test.setTextColor(cAccent);
+        ok.setTextColor(cAccent);
+        if (existing != null) {
+            ok.setText("保存");
+        }
+        applyPill(cancel, cPill, 19f);
+        applyPill(test, cPill, 19f);
+        applyPill(ok, cPill, 19f);
+
+        test.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String base = uriIn.getText().toString().trim();
+                if (base.isEmpty()) {
+                    toast(webdav ? "请输入 WebDAV 地址" : "请输入 Samba 地址");
+                    return;
+                }
+                final String user = userIn.getText().toString().trim();
+                final String pass = passIn.getText().toString().trim();
+                test.setEnabled(false);
+                status.setVisibility(View.VISIBLE);
+                status.setTextColor(cText2);
+                status.setText("正在测试连接…");
+                MediaScanner.probeRemote(type, base, user, pass, new MediaScanner.ProbeCallback() {
+                    @Override
+                    public void onDone(boolean ok2, String message) {
+                        try {
+                            if (!d.isShowing()) {
+                                return;
+                            }
+                            test.setEnabled(true);
+                            status.setVisibility(View.VISIBLE);
+                            status.setTextColor(ok2 ? cAccent : 0xFFFF4D4D);
+                            status.setText((ok2 ? "✓ " : "✗ ") + message);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                });
+            }
+        });
+        cancel.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                d.dismiss();
+            }
+        });
+        ok.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                String base = uriIn.getText().toString().trim();
+                if (base.isEmpty()) {
+                    toast(webdav ? "请输入 WebDAV 地址" : "请输入 Samba 地址");
+                    return;
+                }
+                String user = userIn.getText().toString().trim();
+                String pass = passIn.getText().toString().trim();
+                d.dismiss();
+                if (existing != null) {
+                    updateRemoteFolder(existing, base, user, pass, recBox.isChecked(), anchor);
+                } else {
+                    addRemoteFolder(type, base, user, pass, recBox.isChecked());
+                }
+            }
+        });
+
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.62f);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            w.setLayout(dp(320), ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        d.show();
+    }
+
+    private void addRemoteFolder(int type, String base, String user, String pass, boolean recursive) {
+        java.util.List<Store.RemoteFolder> list = new java.util.ArrayList<Store.RemoteFolder>(
+                Store.loadRemoteFolders(this));
+        for (Store.RemoteFolder f : list) {
+            if (f.type == type && f.base.equals(base)) {
+                toast("该远端目录已添加");
+                return;
+            }
+        }
+        list.add(new Store.RemoteFolder(base, user, pass, recursive, type));
+        Store.saveRemoteFolders(this, list);
+        java.util.Set<String> active = Store.loadActiveFolders(this);
+        if (active == null) {
+            active = allFolderUris();
+        }
+        active.add(keyOfRemote(type, base));
+        Store.saveActiveFolders(this, active);
+        toast("已添加，正在扫描…");
+        loadActiveFolders();
+    }
+
+    private void updateRemoteFolder(Store.RemoteFolder old, String base, String user, String pass,
+                                    boolean recursive, View anchor) {
+        java.util.List<Store.RemoteFolder> list = new java.util.ArrayList<Store.RemoteFolder>(
+                Store.loadRemoteFolders(this));
+        boolean replaced = false;
+        for (int i = 0; i < list.size(); i++) {
+            Store.RemoteFolder f = list.get(i);
+            if (f.type == old.type && f.base.equals(old.base)) {
+                list.set(i, new Store.RemoteFolder(base, user, pass, recursive, f.type));
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            addRemoteFolder(old.type, base, user, pass, recursive);
+            return;
+        }
+        Store.saveRemoteFolders(this, list);
+        java.util.Set<String> active = Store.loadActiveFolders(this);
+        if (active != null && active.remove(keyOfRemote(old.type, old.base))) {
+            active.add(keyOfRemote(old.type, base));
+            Store.saveActiveFolders(this, active);
+        }
+        toast("已保存，正在重新扫描…");
+        loadActiveFolders();
+        if (anchor != null) {
+            dismissAllPopups();
+            showFoldersPopup(anchor);
+        }
+    }
+
+    private void updateRemoteRecursive(Store.RemoteFolder rf, boolean recursive) {
+        java.util.List<Store.RemoteFolder> list = new java.util.ArrayList<Store.RemoteFolder>(
+                Store.loadRemoteFolders(this));
+        for (int i = 0; i < list.size(); i++) {
+            Store.RemoteFolder f = list.get(i);
+            if (f.type == rf.type && f.base.equals(rf.base)) {
+                list.set(i, new Store.RemoteFolder(f.base, f.user, f.pass, recursive, f.type));
+            }
+        }
+        Store.saveRemoteFolders(this, list);
+        toast(recursive ? "已开启：包含子文件夹" : "已关闭：仅扫描本层");
+        loadActiveFolders();
+    }
+
+    private void deleteRemoteFolder(Store.RemoteFolder rf) {
+        java.util.List<Store.RemoteFolder> list = new java.util.ArrayList<Store.RemoteFolder>(
+                Store.loadRemoteFolders(this));
+        for (int i = list.size() - 1; i >= 0; i--) {
+            Store.RemoteFolder f = list.get(i);
+            if (f.type == rf.type && f.base.equals(rf.base)) {
+                list.remove(i);
+            }
+        }
+        Store.saveRemoteFolders(this, list);
+        java.util.Set<String> active = Store.loadActiveFolders(this);
+        if (active != null) {
+            active.remove(keyOfRemote(rf.type, rf.base));
+            Store.saveActiveFolders(this, active);
+        }
+        toast("已删除远端目录");
+        loadActiveFolders();
+    }
+
+    /** 远端目录的显示名：去掉协议头，取最后一段。 */
+    private static String remoteName(Store.RemoteFolder rf) {
+        String s = rf.base == null ? "" : rf.base.trim();
+        if (s.startsWith("smb://")) {
+            s = s.substring(6);
+        }
+        if (s.startsWith("http://")) {
+            s = s.substring(7);
+        }
+        if (s.startsWith("https://")) {
+            s = s.substring(8);
+        }
+        while (s.endsWith("/")) {
+            s = s.substring(0, s.length() - 1);
+        }
+        int slash = s.lastIndexOf('/');
+        return (slash < 0 || slash + 1 >= s.length()) ? s : s.substring(slash + 1);
+    }
+
+    private String remoteLabelOf(Store.RemoteFolder rf) {
+        String n = remoteName(rf);
+        return n.isEmpty() ? rf.base : n;
+    }
+
+    private static String remoteKeyFor(java.util.List<Store.RemoteFolder> list) {
+        StringBuilder sb = new StringBuilder();
+        for (Store.RemoteFolder f : list) {
+            sb.append(f.type).append(':').append(f.base).append(f.recursive ? '1' : '0').append(';');
+        }
+        return sb.toString();
+    }
+
+    /** 目录弹层里的远端行：勾选 + 左滑删除 + 长按菜单（编辑/切换递归/删除）。 */
+    private void populateRemoteRows(final LinearLayout rows, final java.util.List<Store.RemoteFolder> list,
+                                    final Set<String> picked, final View anchor) {
+        final int delBtnW = dp(52);
+        for (final Store.RemoteFolder rf : list) {
+            final String key = keyOfRemote(rf.type, rf.base);
+            final FrameLayout slide = new FrameLayout(this);
+            slide.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            slide.setClipChildren(true);
+
+            final CheckBox row = (CheckBox) getLayoutInflater()
+                    .inflate(R.layout.popup_folder_row, slide, false);
+            row.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            row.setText((rf.type == Track.SRC_WEBDAV ? "WebDAV · " : "Samba · ") + remoteLabelOf(rf)
+                    + (rf.recursive ? "" : "（仅本层）"));
+            row.setTextColor(cText1);
+            row.setPadding(dp(14), dp(12), dp(12), dp(12));
+            row.setCompoundDrawablePadding(dp(12));
+            row.setTextSize(15);
+            final boolean on = picked.contains(key);
+            row.setChecked(on);
+            row.setButtonDrawable(0);
+            applyRowCheckboxStyle(row, on);
+            slide.addView(row);
+
+            final TextView del = new TextView(this);
+            del.setText("删除");
+            del.setTextColor(0xFFFFFFFF);
+            del.setTextSize(13);
+            del.setGravity(Gravity.CENTER);
+            del.setPadding(dp(6), 0, dp(6), 0);
+            del.setBackgroundResource(R.drawable.bg_folder_delete);
+            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(
+                    delBtnW, ViewGroup.LayoutParams.MATCH_PARENT);
+            dlp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
+            del.setLayoutParams(dlp);
+            slide.addView(del);
+            del.setTranslationX(delBtnW);
+
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    if (row.getTranslationX() < -dp(2)) {
+                        settleRow(row, del, 0f, delBtnW);
+                        return;
+                    }
+                    boolean now = !picked.contains(key);
+                    if (now) {
+                        picked.add(key);
+                    } else {
+                        picked.remove(key);
+                    }
+                    applyRowCheckboxStyle(row, now);
+                }
+            });
+            row.setOnLongClickListener(new View.OnLongClickListener() {
+                @Override
+                public boolean onLongClick(View v) {
+                    showRemoteRowMenu(rf, anchor);
+                    return true;
+                }
+            });
+            del.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    picked.remove(key);
+                    deleteRemoteFolder(rf);
+                    rows.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            rows.removeView(slide);
+                        }
+                    });
+                }
+            });
+            attachRemoteRowSwipe(row, del, delBtnW);
+            rows.addView(slide);
+        }
+    }
+
+    /** 远端行的左滑删除手势（比本地行简单：不支持拖动排序）。 */
+    private void attachRemoteRowSwipe(final CheckBox row, final TextView del, final int delW) {
+        final int threshold = delW / 2;
+        final float[] st = new float[3];
+        final int[] dir = new int[1];
+        row.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                try {
+                    switch (ev.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            st[0] = ev.getRawX();
+                            st[1] = ev.getRawY();
+                            st[2] = row.getTranslationX();
+                            dir[0] = 0;
+                            return false;
+                        case MotionEvent.ACTION_MOVE: {
+                            float dx = ev.getRawX() - st[0];
+                            float dy = ev.getRawY() - st[1];
+                            if (dir[0] == 0) {
+                                if (Math.abs(dx) > dp(8) && Math.abs(dx) > Math.abs(dy) * 1.2f) {
+                                    if (st[2] > -threshold) {
+                                        if (dx < 0) dir[0] = -1;
+                                    } else if (dx > 0) {
+                                        dir[0] = 1;
+                                    }
+                                }
+                            }
+                            if (dir[0] == 0) {
+                                return false;
+                            }
+                            float tx = st[2] + dx;
+                            if (tx > 0) tx = 0;
+                            if (tx < -delW) tx = -delW;
+                            moveRow(row, del, tx, delW);
+                            return true;
+                        }
+                        case MotionEvent.ACTION_UP:
+                        case MotionEvent.ACTION_CANCEL:
+                            if (dir[0] == 0) {
+                                return false;
+                            }
+                            boolean open = row.getTranslationX() <= -threshold;
+                            settleRow(row, del, open ? -delW : 0f, delW);
+                            dir[0] = 0;
+                            return true;
+                        default:
+                            return false;
+                    }
+                } catch (Throwable t) {
+                    logCrash("remote-row-touch action=" + ev.getActionMasked(), t);
+                    return false;
+                }
+            }
+        });
+    }
+
+    private void showRemoteRowMenu(final Store.RemoteFolder rf, final View anchor) {
+        final String[] items = {
+                "编辑目录",
+                rf.recursive ? "包含子文件夹（当前：是）" : "包含子文件夹（当前：否）",
+                "删除该目录"
+        };
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(remoteLabelOf(rf))
+                .setItems(items, new android.content.DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(android.content.DialogInterface dialog, int which) {
+                        if (which == 0) {
+                            dismissAllPopups();
+                            showRemoteDialog(rf.type, rf, anchor);
+                            return;
+                        }
+                        if (which == 1) {
+                            updateRemoteRecursive(rf, !rf.recursive);
+                        } else {
+                            deleteRemoteFolder(rf);
+                        }
+                        dismissAllPopups();
+                        if (anchor != null) {
+                            showFoldersPopup(anchor);
+                        }
+                    }
+                })
+                .show();
     }
 
     // ---------------------------------------------------------------- 速度弹层

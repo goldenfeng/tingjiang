@@ -84,6 +84,9 @@ public class PlayerService extends Service {
     /** 通知/锁屏用的小图：Bitmap 走 Binder，必须压到 512px 以内防止 TransactionTooLarge。 */
     private Bitmap artworkSmall;
     private String artworkUri = "";
+    /** 当前曲目用的远端数据源（SMB / WebDAV），切换曲目时要关掉。 */
+    private SmbMediaDataSource smbSource;
+    private WebDavMediaDataSource webdavSource;
     /** 待提示的播放错误（由 MainActivity 每 500ms 轮询取走）。 */
     private String pendingError;
     /** 当前有几个绑定客户端（MainActivity），用于判断服务是否在前台被使用。 */
@@ -180,6 +183,7 @@ public class PlayerService extends Service {
         handler.removeCallbacksAndMessages(null);
         releaseFocus();
         unregisterNoisyReceiver();
+        closeRemoteSource();
         if (player != null) {
             try {
                 player.stop();
@@ -383,6 +387,7 @@ public class PlayerService extends Service {
         playing = false;
         prepared = false;
         handler.removeCallbacks(ticker);
+        closeRemoteSource();
         try {
             player.reset();
         } catch (Throwable ignored) {
@@ -472,23 +477,8 @@ public class PlayerService extends Service {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build());
             player.setWakeMode(this, PowerManager.PARTIAL_WAKE_LOCK);
-            player.setDataSource(getApplicationContext(), Uri.parse(current.uri));
-            player.prepareAsync();
         } catch (Throwable t) {
-            recordError("无法打开「" + current.name + "」" + (t.getMessage() == null
-                    ? "" : "：" + t.getMessage()));
-            handler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    if (index + 1 < playlist.size()) {
-                        playIndex(index + 1, 0, true);
-                    } else {
-                        setState(PlaybackState.STATE_ERROR, 0);
-                        updateNotification();
-                        scheduleIdleDrop();
-                    }
-                }
-            }, 400);
+            failCurrent(t);
             return;
         }
         if (autoPlay) {
@@ -498,6 +488,127 @@ public class PlayerService extends Service {
         updateMetadata();
         setState(PlaybackState.STATE_BUFFERING, pendingSeekMs);
         updateNotification();
+        openCurrent();
+    }
+
+    /**
+     * 给当前曲目挂数据源并 prepare。
+     * 远端（SMB/WebDAV）要建连接、取文件大小，都是网络 IO，必须放到后台线程，
+     * 否则点一首歌就可能卡住主线程（NAS 掉线时直接 ANR）。
+     */
+    private void openCurrent() {
+        final Track t = current;
+        if (t == null) {
+            return;
+        }
+        if (t.sourceType == Track.SRC_LOCAL) {
+            try {
+                player.setDataSource(getApplicationContext(), Uri.parse(t.uri));
+                player.prepareAsync();
+            } catch (Throwable e) {
+                failCurrent(e);
+            }
+            return;
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Object source;
+                try {
+                    Store.RemoteFolder rf = findRemoteByBase(t.sourceType, t.remoteBaseUrl);
+                    String user = rf == null ? "" : rf.user;
+                    String pass = rf == null ? "" : rf.pass;
+                    if (t.sourceType == Track.SRC_SMB) {
+                        source = new SmbMediaDataSource(t.uri, user, pass);
+                    } else {
+                        source = new WebDavMediaDataSource(t.uri, user, pass);
+                    }
+                } catch (final Throwable e) {
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (current == t) {
+                                failCurrent(e);
+                            }
+                        }
+                    });
+                    return;
+                }
+                final Object fSource = source;
+                handler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (current != t) {
+                            // 期间又切歌了：直接丢弃
+                            closeSource(fSource);
+                            return;
+                        }
+                        closeRemoteSource();
+                        try {
+                            player.setDataSource((android.media.MediaDataSource) fSource);
+                            if (fSource instanceof SmbMediaDataSource) {
+                                smbSource = (SmbMediaDataSource) fSource;
+                            } else {
+                                webdavSource = (WebDavMediaDataSource) fSource;
+                            }
+                            player.prepareAsync();
+                        } catch (Throwable e) {
+                            closeSource(fSource);
+                            failCurrent(e);
+                        }
+                    }
+                });
+            }
+        }, "open-remote").start();
+    }
+
+    /** 当前曲目打不开：提示用户并跳到下一首（没有下一首就停）。 */
+    private void failCurrent(Throwable t) {
+        Track cur = current;
+        String name = cur == null ? "当前文件" : cur.name;
+        recordError("无法打开「" + name + "」" + (t == null || t.getMessage() == null
+                ? "" : "：" + t.getMessage()));
+        handler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (index + 1 < playlist.size()) {
+                    playIndex(index + 1, 0, true);
+                } else {
+                    setState(PlaybackState.STATE_ERROR, 0);
+                    updateNotification();
+                    scheduleIdleDrop();
+                }
+            }
+        }, 400);
+    }
+
+    private void closeSource(Object src) {
+        if (src instanceof java.io.Closeable) {
+            try {
+                ((java.io.Closeable) src).close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void closeRemoteSource() {
+        closeSource(smbSource);
+        smbSource = null;
+        closeSource(webdavSource);
+        webdavSource = null;
+    }
+
+    /** 按 base 回查远端目录的账号密码（播放时需要）。 */
+    private Store.RemoteFolder findRemoteByBase(int type, String base) {
+        if (base == null) {
+            return null;
+        }
+        for (Store.RemoteFolder f : Store.loadRemoteFolders(this)) {
+            if (f.type == type && base.equals(f.base)) {
+                return f;
+            }
+        }
+        return null;
     }
 
     public void toggle() {

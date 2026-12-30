@@ -27,6 +27,22 @@ public final class MediaScanner {
         void onDone(List<Track> tracks);
     }
 
+    /** 远端目录连通性测试结果。 */
+    public interface ProbeCallback {
+        void onDone(boolean ok, String message);
+    }
+
+    /** 远端扫描进度（已发现文件数 + 当前目录）。 */
+    public interface ScanProgress {
+        void onProgress(int count, String path);
+    }
+
+    /** 远端目录扫描结果：曲目、歌词映射、出错数量与最后一条错误。 */
+    public interface RemoteCallback {
+        void onDone(List<Track> tracks, Map<String, String> lyricsByUri,
+                    int errorCount, String lastError);
+    }
+
     private static final Set<String> EXT = new HashSet<String>();
 
     static {
@@ -63,6 +79,109 @@ public final class MediaScanner {
 
     public static List<Track> scan(Context ctx, Uri treeUri) {
         return scan(ctx, treeUri, true);
+    }
+
+    // ------------------------------------------------------------ 远端目录
+
+    /** 添加远端目录前的连通性测试（后台线程，结果回主线程）。 */
+    public static void probeRemote(final int type, final String base, final String user,
+                                   final String pass, final ProbeCallback cb) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean ok = false;
+                String msg;
+                try {
+                    if (type == Track.SRC_WEBDAV) {
+                        WebDavScanner.Probe p = new WebDavScanner().probe(base, user, pass);
+                        ok = p.ok;
+                        msg = p.message;
+                    } else {
+                        SmbScanner.Probe p = new SmbScanner().probe(base, user, pass, 0);
+                        ok = p.ok;
+                        msg = p.message;
+                    }
+                } catch (Throwable t) {
+                    msg = t.getClass().getSimpleName()
+                            + (t.getMessage() == null ? "" : "：" + t.getMessage());
+                }
+                final boolean fOk = ok;
+                final String fMsg = msg;
+                new Handler(Looper.getMainLooper()).post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (cb != null) {
+                            cb.onDone(fOk, fMsg);
+                        }
+                    }
+                });
+            }
+        }, "probe-remote").start();
+    }
+
+    /** 扫描一个远端目录（WebDAV / Samba），结果回主线程。 */
+    public static void scanRemote(final Store.RemoteFolder rf, final RemoteCallback cb,
+                                  final ScanProgress progress) {
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<Track> out = new ArrayList<Track>();
+                final Map<String, String> lyrics = new HashMap<String, String>();
+                int errors = 0;
+                String lastError = null;
+                try {
+                    if (rf.type == Track.SRC_WEBDAV) {
+                        WebDavScanner.Progress p = progress == null ? null
+                                : new WebDavScanner.Progress() {
+                                    @Override
+                                    public void onProgress(int count, String path) {
+                                        progress.onProgress(count, path);
+                                    }
+                                };
+                        WebDavScanner.Result r = new WebDavScanner()
+                                .scan(rf.base, rf.user, rf.pass, rf.recursive, p);
+                        errors = r.errorCount;
+                        lastError = r.lastError;
+                        lyrics.putAll(r.lyricsByUri);
+                        for (WebDavScanner.RemoteTrack rt : r.tracks) {
+                            out.add(new Track(rt.uri, rt.name, rt.folder, rt.lastModified,
+                                    rt.lyricsUri, Track.SRC_WEBDAV, rf.base));
+                        }
+                    } else {
+                        WebDavScanner.Progress p = progress == null ? null
+                                : new WebDavScanner.Progress() {
+                                    @Override
+                                    public void onProgress(int count, String path) {
+                                        progress.onProgress(count, path);
+                                    }
+                                };
+                        SmbScanner.Result r = new SmbScanner()
+                                .scan(rf.base, rf.user, rf.pass, 0, rf.recursive, p);
+                        errors = r.errorCount;
+                        lastError = r.lastError;
+                        lyrics.putAll(r.lyricsByUri);
+                        for (SmbScanner.RemoteTrack rt : r.tracks) {
+                            out.add(new Track(rt.uri, rt.name, rt.folder, rt.lastModified,
+                                    rt.lyricsUri, Track.SRC_SMB, rf.base));
+                        }
+                    }
+                } catch (Throwable t) {
+                    errors++;
+                    lastError = t.getClass().getSimpleName()
+                            + (t.getMessage() == null ? "" : "：" + t.getMessage());
+                }
+                final int fErrors = errors;
+                final String fLastError = lastError;
+                new Handler(Looper.getMainLooper()).post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (cb != null) {
+                            cb.onDone(out, lyrics, fErrors, fLastError);
+                        }
+                    }
+                });
+            }
+        }, "scan-remote").start();
     }
 
     public static List<Track> scan(Context ctx, Uri treeUri, boolean recursive) {

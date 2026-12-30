@@ -50,3 +50,41 @@
 用 API 34 的 `android.jar` + 手写 `R.java` 跑 `javac --release 11 -Xlint:all`，0 error 0 warning（除 deprecation）。
 **没有在真机/模拟器上跑过**，建议你先 `bash build.sh` 出包、装到手机上回归一遍：
 选目录 → 播放 → 暂停/续播 → 来电中断恢复 → 拔耳机 → 搜索后点歌 → 搜索中拖动排序 → 重命名 → 排除 → 杀进程重开。
+
+---
+
+# v2.59：补回 WebDAV / Samba 功能
+
+仓库 v2.45 里**没有**远端播放能力（v2.57 的 APK 才有）。这次把它按反编译结果补回源码，并顺手修掉原实现里的问题。
+
+## 新增文件
+
+| 文件 | 作用 |
+|---|---|
+| `WebDavScanner.java` | WebDAV PROPFIND 扫描（自带 HTTP 客户端，无第三方依赖） |
+| `SmbScanner.java` | Samba 扫描（jcifs-ng），重写为可读版本（原反编译产物编译不过） |
+| `SmbClient.java` | SMB 连接上下文（超时设置） |
+| `SmbMediaDataSource.java` | 把 SMB 文件包装成 MediaDataSource 给 MediaPlayer 读 |
+| `WebDavMediaDataSource.java` | **新写**：带 Basic 认证的 HTTP Range 数据源，解决"有密码的 WebDAV 播不出来" |
+| `res/layout/dialog_add_source.xml`、`dialog_remote_add.xml` | 添加来源/远端目录对话框 |
+| `libs/*.jar` | jcifs-ng 2.1.10 / slf4j-api 1.7.36 / bcprov-jdk15on 1.70（已剔除多版本 jar 的 `META-INF/versions`，否则 build-tools 34 的 d8 会内部报错） |
+
+## 修改
+
+- `Track`：新增 `sourceType`(LOCAL/WEBDAV/SMB) 与 `remoteBaseUrl`。
+- `Store`：新增远端目录读写；**密码用 Android Keystore 的 AES/GCM 加密后落盘**（原版是明文存 SharedPreferences，任何能读 prefs/做备份的人都能拿到）。读取兼容旧版明文。
+- `MediaScanner`：新增 `probeRemote()` / `scanRemote()`（后台线程，结果回主线程）。
+- `PlayerService`：按 `sourceType` 选择数据源；**远端连接/取大小放到后台线程**（原版在 `playIndex` 主线程里 `new SmbMediaDataSource()` 会做网络 IO，NAS 掉线直接 ANR）；切歌/清空/销毁时关闭数据源。
+- `MainActivity`：`＋` 改为「本地目录 / WebDAV / Samba」三选一；远端目录的添加/编辑/删除/递归开关；目录弹层里的远端行（勾选、左滑删除、长按菜单）；`loadActiveFolders` 合并本地+远端扫描（含进度、失败提示）；远端目录参与 `currentFolderKey` 播放记忆。
+
+## 相对 v2.57 修掉的问题
+
+1. **有密码的 WebDAV 只能列目录、播不出来**（MediaPlayer 自己发 GET 不带 `Authorization`）→ 改用 `WebDavMediaDataSource`。
+2. **SMB/WebDAV 密码明文存储** → Keystore AES/GCM 加密。
+3. **HTTPS WebDAV 不校验证书主机名 + 无连接超时** → 先带 8s 超时建 TCP，再升级 TLS 并开启 `endpointIdentificationAlgorithm=HTTPS`。
+4. **SMB 在主线程做网络 IO** → 后台线程打开，再回主线程 `setDataSource/prepareAsync`。
+5. SMB 连接上下文补 `connTimeout/responseTimeout/soTimeout` 与 SMB2/3 协商（原版默认超时太长，NAS 掉线要等几分钟）。
+6. `SmbMediaDataSource.readAt()` 读到 0 字节时返回 -1（会被当成 EOF）→ 返回 0。
+7. 扫描取消：`WebDavScanner.cancel()` 原来是空方法、`SmbScanner.cancel()` 把标志设成 false（反了）→ 改为实例方法正确置位。
+8. `toLowerCase()` 未指定 Locale（土耳其语等地区会把 I 转成 ı）→ 统一 `Locale.US`。
+9. 扫描失败的远端目录现在会 toast 提示原因，不再静默少文件。
