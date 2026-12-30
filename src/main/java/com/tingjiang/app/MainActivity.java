@@ -82,6 +82,8 @@ public class MainActivity extends Activity {
     private boolean bound;
     private boolean restoredOnce;
     private boolean scanning;
+    /** 扫描进行中又被要求重扫：等当前这轮结束再补一次。 */
+    private boolean pendingReload;
 
     private final ArrayList<Track> tracks = new ArrayList<Track>();
     private TrackAdapter adapter;
@@ -171,14 +173,13 @@ public class MainActivity extends Activity {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
             service = ((PlayerService.LocalBinder) binder).getService();
-            bound = true;
             restoreAndLoad();
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
+            // 进程被杀时回调；连接仍然注册着，bound 保持 true，等 onStop 再解绑
             service = null;
-            bound = false;
         }
     };
 
@@ -289,8 +290,13 @@ public class MainActivity extends Activity {
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                if (service != null) {
-                    service.playIndex(position, 0, true);
+                if (service == null || position < 0 || position >= tracks.size()) {
+                    return;
+                }
+                // 用 uri 在播放队列里定位：搜索过滤时可见列表下标 ≠ 播放队列下标
+                int queueIndex = queueIndexOf(tracks.get(position).uri);
+                if (queueIndex >= 0) {
+                    service.playIndex(queueIndex, 0, true);
                 }
             }
         });
@@ -437,7 +443,12 @@ public class MainActivity extends Activity {
         // startService + bindService 组合：start 让服务进前台并保活，bind 提供调用接口。
         Intent i = new Intent(this, PlayerService.class);
         startService(i);
-        bindService(i, conn, Context.BIND_AUTO_CREATE);
+        if (!bound) {
+            bindService(i, conn, Context.BIND_AUTO_CREATE);
+            // 立即置位：绑定是异步的，若在 onServiceConnected 之前就 onStop，
+            // 这里必须已经记为 true，否则会漏掉 unbindService 造成 ServiceConnection 泄漏。
+            bound = true;
+        }
         ui.post(refresher);
     }
 
@@ -458,7 +469,10 @@ public class MainActivity extends Activity {
             restoreFullTracks();
         }
         if (bound) {
-            unbindService(conn);
+            try {
+                unbindService(conn);
+            } catch (Throwable ignored) {
+            }
             bound = false;
             service = null;
         }
@@ -906,10 +920,8 @@ public class MainActivity extends Activity {
     }
 
     private void restoreFullTracks() {
-        if (allTracks.size() > 0) {
-            tracks.clear();
-            tracks.addAll(allTracks);
-        }
+        tracks.clear();
+        tracks.addAll(allTracks);
         restoreEmptyHint();
         adapter.notifyDataSetChanged();
         updateStatus();
@@ -1157,7 +1169,8 @@ public class MainActivity extends Activity {
             final boolean existed = existsFolder(tree.toString());
             if (existed) {
                 toast("该目录已添加，已自动勾选");
-                markActive(tree.toString(), false);
+                // 修正：之前传的是 false，实际把目录取消勾选了
+                markActive(tree.toString(), true);
                 updateFoldersButton();
                 loadActiveFolders();
             } else {
@@ -1891,9 +1904,12 @@ public class MainActivity extends Activity {
     /** 按当前勾选的目录重新扫描，列表实时更新。 */
     private void loadActiveFolders() {
         if (scanning) {
-            // 上一轮扫描未完成时忽略本次触发，避免重复汇总把旧结果写回
+            // 上一轮扫描未完成：记个标记，等这轮结束后再补扫一次，
+            // 否则用户在扫描期间的勾选/取消操作会被静默丢掉
+            pendingReload = true;
             return;
         }
+        pendingReload = false;
         final java.util.List<Store.Folder> folders = Store.loadFolders(this);
         java.util.Set<String> active = Store.loadActiveFolders(this);
         if (active == null) {
@@ -1921,6 +1937,7 @@ public class MainActivity extends Activity {
 
         if (sel.isEmpty()) {
             tracks.clear();
+            allTracks.clear();
             adapter.notifyDataSetChanged();
             trackCount.setText(R.string.no_audio);
             if (service != null) {
@@ -1941,6 +1958,8 @@ public class MainActivity extends Activity {
         }
         final java.util.concurrent.atomic.AtomicInteger doneCount =
                 new java.util.concurrent.atomic.AtomicInteger(0);
+        final java.util.concurrent.atomic.AtomicInteger lostPerm =
+                new java.util.concurrent.atomic.AtomicInteger(0);
         final Runnable finish = new Runnable() {
             @Override
             public void run() {
@@ -1953,6 +1972,14 @@ public class MainActivity extends Activity {
                     snapshot = new ArrayList<java.util.List<Track>>(buckets);
                 }
                 applyScanned(snapshot);
+                if (lostPerm.get() > 0) {
+                    // 之前这里静默跳过，用户只会觉得"文件莫名变少了"
+                    toast("有 " + lostPerm.get() + " 个目录的访问权限已失效，请重新选择该目录授权");
+                }
+                if (pendingReload) {
+                    pendingReload = false;
+                    loadActiveFolders();
+                }
             }
         };
         for (int bi = 0; bi < total; bi++) {
@@ -1960,6 +1987,7 @@ public class MainActivity extends Activity {
             final int bucketIndex = bi;
             final Uri u = Uri.parse(f.uri);
             if (!hasTreePermission(u)) {
+                lostPerm.incrementAndGet();
                 if (doneCount.incrementAndGet() == total) {
                     finish.run();
                 }
@@ -2021,17 +2049,16 @@ public class MainActivity extends Activity {
         uriGroup.putAll(groups);
         allTracks.clear();
         allTracks.addAll(result);
-        tracks.clear();
-        tracks.addAll(result);
         if (mixedSort) {
             // 混合模式：全部曲目放在一起按当前排序方式重排
-            sortTracks(currentSort);
+            sortTracks(allTracks, currentSort);
         }
-        adapter.notifyDataSetChanged();
         if (service != null) {
-            service.setPlaylist(new ArrayList<Track>(tracks));
+            // 播放队列始终用全量列表：搜索过滤只影响显示，不能把队列截断成搜索结果
+            service.setPlaylist(new ArrayList<Track>(allTracks));
             service.setFolderKey(currentFolderKey());
         }
+        refreshVisibleTracks();
         if (result.isEmpty()) {
             trackCount.setText(R.string.no_audio);
             return;
@@ -2041,12 +2068,22 @@ public class MainActivity extends Activity {
         jumpListToPlaying();
     }
 
+    /** 按当前搜索状态刷新可见列表：有过滤词就重新过滤，否则恢复全量。 */
+    private void refreshVisibleTracks() {
+        if (searchExpanded && !searchFilter.isEmpty()) {
+            applyFilteredList(searchFilter);
+        } else {
+            restoreFullTracks();
+        }
+    }
+
     /** 列表数据加载后，默认滚动到正在播放的文件所在行。 */
     private void jumpListToPlaying() {
         if (service == null || list == null || tracks.isEmpty()) {
             return;
         }
-        final int idx = service.getIndex();
+        Track cur = service.getCurrentTrack();
+        final int idx = cur == null ? -1 : visibleIndexOf(cur.uri);
         if (idx < 0 || idx >= tracks.size()) {
             return;
         }
@@ -2060,16 +2097,42 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** 当前曲目在“可见列表”里的下标（搜索过滤时与播放队列下标不一致）。 */
+    private int visibleIndexOf(String uri) {
+        if (uri == null) {
+            return -1;
+        }
+        for (int i = 0; i < tracks.size(); i++) {
+            if (tracks.get(i).uri.equals(uri)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /** 当前曲目在播放队列（全量列表）里的下标。 */
+    private int queueIndexOf(String uri) {
+        if (uri == null) {
+            return -1;
+        }
+        for (int i = 0; i < allTracks.size(); i++) {
+            if (allTracks.get(i).uri.equals(uri)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
     private void restoreAndLoad() {
         if (service == null) {
             return;
         }
         if (service.hasPlaylist()) {
-            tracks.clear();
-            tracks.addAll(service.getPlaylist());
-            sortTracks(currentSort);
-            adapter.notifyDataSetChanged();
-            trackCount.setText("共 " + tracks.size() + " 首");
+            allTracks.clear();
+            allTracks.addAll(service.getPlaylist());
+            sortTracks(allTracks, currentSort);
+            refreshVisibleTracks();
+            trackCount.setText("共 " + allTracks.size() + " 首");
             jumpListToPlaying();
             return;
         }
@@ -2081,27 +2144,21 @@ public class MainActivity extends Activity {
     }
 
     private void applySort() {
-        if (service == null || tracks.isEmpty()) {
+        if (allTracks.isEmpty()) {
             return;
         }
-        String currentUri = null;
-        Track t = service.getCurrentTrack();
-        if (t != null) {
-            currentUri = t.uri;
+        sortTracks(allTracks, currentSort);
+        if (service != null) {
+            // 排序后把全量顺序同步给播放队列，正在播放的曲目按 uri 重新定位
+            service.setPlaylist(new ArrayList<Track>(allTracks));
         }
-        sortTracks(currentSort);
-        service.setPlaylist(new ArrayList<Track>(tracks));
-        adapter.notifyDataSetChanged();
-        trackCount.setText("共 " + tracks.size() + " 首 · 按" + sortLabel());
+        refreshVisibleTracks();
+        updateStatus();
     }
 
     /** 状态栏用的排序说明：分组模式下追加“分组”提示。 */
     private String sortLabel() {
         return Store.sortLabel(this, currentSort) + (mixedSort ? "" : " · 按文件夹分组");
-    }
-
-    private void sortTracks(int sort) {
-        sortTracks(tracks, sort);
     }
 
     /** 对任意列表排序：混合模式整体排；分组模式先按所属目录分块，块内排序、块间按目录顺序。 */
@@ -2152,10 +2209,6 @@ public class MainActivity extends Activity {
     }
 
     /** 按保存的 uri 顺序排列；列表中新出现（未记录）的曲目排在末尾，按名称。 */
-    private void applyCustomOrder() {
-        applyCustomOrder(tracks);
-    }
-
     private void applyCustomOrder(List<Track> list) {
         final List<String> order = Store.loadCustomOrder(this);
         final HashMap<String, Integer> pos = new HashMap<String, Integer>();
@@ -2222,7 +2275,7 @@ public class MainActivity extends Activity {
     }
 
     private void resumeLast() {
-        if (service == null || tracks.isEmpty()) {
+        if (service == null || allTracks.isEmpty()) {
             return;
         }
         String key = currentFolderKey();
@@ -2230,8 +2283,8 @@ public class MainActivity extends Activity {
         int idx = -1;
         int pos = 0;
         if (fp != null && fp.uri != null && !fp.uri.isEmpty()) {
-            for (int i = 0; i < tracks.size(); i++) {
-                if (tracks.get(i).uri.equals(fp.uri)) {
+            for (int i = 0; i < allTracks.size(); i++) {
+                if (allTracks.get(i).uri.equals(fp.uri)) {
                     idx = i;
                     pos = fp.positionMs;
                     break;
@@ -2557,21 +2610,26 @@ public class MainActivity extends Activity {
 
         boolean isCurrent = service != null && service.getCurrentTrack() != null
                 && service.getCurrentTrack().uri.equals(t.uri);
-        if (position >= 0 && position < tracks.size()) {
+        // 全量列表和可见列表都要移除，否则关掉搜索后它又"回来"了
+        allTracks.remove(t);
+        if (position >= 0 && position < tracks.size() && tracks.get(position) == t) {
             tracks.remove(position);
+        } else {
+            tracks.remove(t);
         }
         if (currentSort == Store.SORT_CUSTOM) {
             saveCustomOrder();
         }
-        adapter.notifyDataSetChanged();
         if (service != null) {
             if (isCurrent) {
                 service.clearPlaylist();
             }
-            service.setPlaylist(new ArrayList<Track>(tracks));
+            // 队列用全量列表（过滤只影响显示）
+            service.setPlaylist(new ArrayList<Track>(allTracks));
         }
+        adapter.notifyDataSetChanged();
         updateStatus();
-        if (tracks.isEmpty()) {
+        if (allTracks.isEmpty()) {
             trackCount.setText(R.string.no_audio);
         }
         toast("已从列表排除「" + t.name + "」");
@@ -2674,9 +2732,18 @@ public class MainActivity extends Activity {
         try {
             Uri doc = Uri.parse(t.uri);
             Uri renamed = DocumentsContract.renameDocument(getContentResolver(), doc, newName);
-            String newUri = renamed != null ? renamed.toString() : t.uri;
-            Track nt = new Track(newUri, newName, t.folder, t.lastModified, t.lyricsUri);
+            if (renamed == null) {
+                // 有的文档提供方失败时返回 null 而不是抛异常，不能当成成功
+                toast("重命名失败：系统没有返回新文件");
+                return;
+            }
+            Track nt = new Track(renamed.toString(), newName, t.folder, t.lastModified, t.lyricsUri);
             tracks.set(position, nt);
+            // 全量列表同步替换，否则关掉搜索或下次重扫前名字会"变回去"
+            int qi = queueIndexOf(t.uri);
+            if (qi >= 0) {
+                allTracks.set(qi, nt);
+            }
 
             boolean isCurrent = service != null && service.getCurrentTrack() != null
                     && service.getCurrentTrack().uri.equals(t.uri);
@@ -2687,13 +2754,15 @@ public class MainActivity extends Activity {
                 saveCustomOrder();
             }
             if (service != null) {
-                service.setPlaylist(new ArrayList<Track>(tracks));
+                service.setPlaylist(new ArrayList<Track>(allTracks));
                 if (isCurrent) {
-                    service.playIndex(position, keepPos, wasPlaying);
+                    int newIdx = queueIndexOf(nt.uri);
+                    service.playIndex(newIdx < 0 ? 0 : newIdx, keepPos, wasPlaying);
                     service.startForegroundPlayback();
                 }
             }
             adapter.notifyDataSetChanged();
+            updateStatus();
             toast("已重命名为「" + newName + "」");
         } catch (SecurityException se) {
             toast("当前目录只有读取权限，请点右上角「选择目录」重新授权并允许修改");
@@ -2720,7 +2789,8 @@ public class MainActivity extends Activity {
 
     private void saveCustomOrder() {
         ArrayList<String> order = new ArrayList<String>();
-        for (Track t : tracks) {
+        // 自定义顺序针对全量列表保存，搜索过滤状态下拖动/切换也不会把顺序截断
+        for (Track t : allTracks) {
             order.add(t.uri);
         }
         Store.saveCustomOrder(this, order);
@@ -2754,13 +2824,13 @@ public class MainActivity extends Activity {
 
     /** 重新扫描后：若正在播放，保持当前曲目与进度；否则按当前目录组合的记忆恢复。 */
     private void keepPlayingOrResume() {
-        if (service == null || tracks.isEmpty()) {
+        if (service == null || allTracks.isEmpty()) {
             return;
         }
         Track cur = service.getCurrentTrack();
         if (cur != null && service.isPrepared()) {
             // 正在播放：setPlaylist 已按 uri 重新定位 index，直接继续，不打断声音
-            for (Track t : tracks) {
+            for (Track t : allTracks) {
                 if (t.uri.equals(cur.uri)) {
                     return;
                 }
@@ -2775,6 +2845,22 @@ public class MainActivity extends Activity {
         }
         Track moved = tracks.remove(from);
         tracks.add(to, moved);
+        // 同步全量列表：未过滤时是同一个位移；过滤时把可见项按新顺序填回它们原来的槽位
+        if (allTracks.size() == tracks.size()) {
+            Track m = allTracks.remove(from);
+            allTracks.add(to, m);
+        } else {
+            Set<String> visible = new HashSet<String>();
+            for (Track t : tracks) {
+                visible.add(t.uri);
+            }
+            int vi = 0;
+            for (int i = 0; i < allTracks.size(); i++) {
+                if (visible.contains(allTracks.get(i).uri)) {
+                    allTracks.set(i, tracks.get(vi++));
+                }
+            }
+        }
         adapter.notifyDataSetChanged();
     }
 
@@ -2990,7 +3076,7 @@ public class MainActivity extends Activity {
         saveCustomOrder();
         dragHandleVisible = false; // 排序完成，手柄自动消失
         if (service != null) {
-            service.setPlaylist(new ArrayList<Track>(tracks));
+            service.setPlaylist(new ArrayList<Track>(allTracks));
         }
         updateStatus();
 
@@ -3081,6 +3167,11 @@ public class MainActivity extends Activity {
         if (service == null) {
             return;
         }
+        String err = service.consumeError();
+        if (err != null) {
+            // 播放失败以前完全静默，用户只看到"点了没反应"
+            toast(err);
+        }
         boolean playing = service.isPlaying();
         int dur = service.getDurationMs();
         int pos = service.getPositionMs();
@@ -3103,7 +3194,8 @@ public class MainActivity extends Activity {
             nowTitle.setTextColor(cur == null ? cText2 : cText1);
         }
 
-        int idx = service.getIndex();
+        int idx = visibleIndexOf(service.getCurrentTrack() == null
+                ? null : service.getCurrentTrack().uri);
         if (idx != highlighted && dragOrigIndex < 0) {
             highlighted = idx;
             adapter.notifyDataSetChanged();
@@ -3212,7 +3304,9 @@ public class MainActivity extends Activity {
             folderView.setVisibility(hasFolder ? View.VISIBLE : View.GONE);
             v.setTranslationY(0f);
             v.setVisibility(dragOrigIndex == position ? View.INVISIBLE : View.VISIBLE);
-            boolean active = position == serviceIndex();
+            // 用 uri 比较当前曲目：过滤/排序后下标会错位
+            Track cur = service == null ? null : service.getCurrentTrack();
+            boolean active = cur != null && cur.uri.equals(t.uri);
             int text1 = cText1;
             int text2 = cText2;
             int accent = cAccent;
@@ -3225,9 +3319,5 @@ public class MainActivity extends Activity {
             handle.setColorFilter(text2);
             return v;
         }
-    }
-
-    private int serviceIndex() {
-        return service == null ? -1 : service.getIndex();
     }
 }

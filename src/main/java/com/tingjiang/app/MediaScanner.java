@@ -85,7 +85,7 @@ public final class MediaScanner {
 
     private static void walk(Context ctx, Uri treeUri, String docId, String rel, int depth,
                              List<Track> out, Map<String, String> lrc, boolean recursive) {
-        if (depth > 16) {
+        if (depth > 32) {
             return;
         }
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId);
@@ -102,22 +102,28 @@ public final class MediaScanner {
                 return;
             }
             while (c.moveToNext()) {
-                String id = c.getString(0);
-                String name = c.getString(1);
-                String mime = c.getString(2);
-                long modified = c.getLong(3);
-                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    if (!recursive) {
-                        continue;
+                // 单行解析失败只跳过这一行：以前整段 try 包着循环，
+                // 一条脏数据会把整个目录（含后面的文件）全部丢掉
+                try {
+                    String id = c.getString(0);
+                    String name = c.getString(1);
+                    String mime = c.getString(2);
+                    long modified = c.getLong(3);
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        if (!recursive) {
+                            continue;
+                        }
+                        String childRel = rel.isEmpty() ? name : rel + "/" + name;
+                        walk(ctx, treeUri, id, childRel, depth + 1, out, lrc, recursive);
+                    } else if (name != null && name.toLowerCase(Locale.US).endsWith(".lrc")) {
+                        Uri uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id);
+                        lrc.put(lrcKey(rel, name), uri.toString());
+                    } else if (name != null && isAudio(name, mime)) {
+                        Uri uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id);
+                        out.add(new Track(uri.toString(), name, rel, modified));
                     }
-                    String childRel = rel.isEmpty() ? name : rel + "/" + name;
-                    walk(ctx, treeUri, id, childRel, depth + 1, out, lrc, recursive);
-                } else if (name != null && name.toLowerCase(Locale.US).endsWith(".lrc")) {
-                    Uri uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id);
-                    lrc.put(lrcKey(rel, name), uri.toString());
-                } else if (name != null && isAudio(name, mime)) {
-                    Uri uri = DocumentsContract.buildDocumentUriUsingTree(treeUri, id);
-                    out.add(new Track(uri.toString(), name, rel, modified));
+                } catch (Throwable ignoreRow) {
+                    // 跳过这一行，继续扫后面的
                 }
             }
         } catch (Throwable ignore) {
@@ -150,6 +156,64 @@ public final class MediaScanner {
         return EXT.contains(name.substring(dot + 1).toLowerCase(Locale.US));
     }
 
+    private static boolean isAsciiDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    /**
+     * 自然排序比较：连续数字按数值比较（"第2讲" &lt; "第10讲"），其余按忽略大小写比较。
+     * 纯中文名仍是按码点比较（不做拼音排序）。
+     */
+    static int compareCourseNames(String a, String b) {
+        int i = 0;
+        int j = 0;
+        while (i < a.length() && j < b.length()) {
+            char ca = a.charAt(i);
+            char cb = b.charAt(j);
+            if (isAsciiDigit(ca) && isAsciiDigit(cb)) {
+                int iEnd = i;
+                while (iEnd < a.length() && isAsciiDigit(a.charAt(iEnd))) {
+                    iEnd++;
+                }
+                int jEnd = j;
+                while (jEnd < b.length() && isAsciiDigit(b.charAt(jEnd))) {
+                    jEnd++;
+                }
+                int iNum = i;
+                while (iNum < iEnd && a.charAt(iNum) == '0') {
+                    iNum++;
+                }
+                int jNum = j;
+                while (jNum < jEnd && b.charAt(jNum) == '0') {
+                    jNum++;
+                }
+                int lenCmp = Integer.compare(iEnd - iNum, jEnd - jNum);
+                if (lenCmp != 0) {
+                    return lenCmp;
+                }
+                while (iNum < iEnd) {
+                    int d = a.charAt(iNum) - b.charAt(jNum);
+                    if (d != 0) {
+                        return d;
+                    }
+                    iNum++;
+                    jNum++;
+                }
+                i = iEnd;
+                j = jEnd;
+            } else {
+                int d = Character.toLowerCase(ca) - Character.toLowerCase(cb);
+                if (d != 0) {
+                    return d;
+                }
+                i++;
+                j++;
+            }
+        }
+        int rest = Integer.compare(a.length() - i, b.length() - j);
+        return rest != 0 ? rest : a.compareTo(b);
+    }
+
     private static final class TrackComparator implements Comparator<Track> {
         private final int sort;
 
@@ -173,7 +237,8 @@ public final class MediaScanner {
                     }
                     return a.name.compareToIgnoreCase(b.name);
                 case Store.SORT_LENGTH:
-                    c = a.name.length() - b.name.length();
+                    // 「编号」按自然排序：第2讲 排在 第10讲 前面
+                    c = compareCourseNames(a.name, b.name);
                     if (c != 0) {
                         return c;
                     }

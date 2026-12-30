@@ -366,7 +366,7 @@ public final class Store {
             case SORT_PATH:
                 return "所在文件夹";
             case SORT_LENGTH:
-                return "时长/编号";
+                return "编号（自然排序）";
             case SORT_CUSTOM:
                 return "自定义顺序";
             default:

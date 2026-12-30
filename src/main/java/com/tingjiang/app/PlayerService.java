@@ -5,8 +5,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
@@ -45,6 +47,8 @@ public class PlayerService extends Service {
 
     private static final String CHANNEL_ID = "playback";
     private static final int NOTIF_ID = 1001;
+    /** 暂停/无曲目超过这个时间就撤掉前台通知，避免通知栏永久挂着一条。 */
+    private static final long IDLE_DROP_FOREGROUND_MS = 5 * 60 * 1000L;
 
     public class LocalBinder extends Binder {
         public PlayerService getService() {
@@ -80,6 +84,33 @@ public class PlayerService extends Service {
     /** 通知/锁屏用的小图：Bitmap 走 Binder，必须压到 512px 以内防止 TransactionTooLarge。 */
     private Bitmap artworkSmall;
     private String artworkUri = "";
+    /** 待提示的播放错误（由 MainActivity 每 500ms 轮询取走）。 */
+    private String pendingError;
+    /** 当前有几个绑定客户端（MainActivity），用于判断服务是否在前台被使用。 */
+    private int bindCount;
+
+    /** 暂停/空闲超时后撤掉前台通知；重新播放时 ensureForeground 会再拉起来。 */
+    private final Runnable idleDrop = new Runnable() {
+        @Override
+        public void run() {
+            // 界面还开着（有绑定客户端）就留着通知；离开 App 且没在播才撤
+            if (!playing && bindCount == 0) {
+                dropForeground();
+            }
+        }
+    };
+
+    /** 耳机拔出：立刻暂停，避免声音从外放继续响。 */
+    private final BroadcastReceiver noisyReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                if (playing || safeIsPlaying()) {
+                    pauseInternal();
+                }
+            }
+        }
+    };
 
     // ---------------------------------------------------------------- 生命周期
 
@@ -92,9 +123,11 @@ public class PlayerService extends Service {
         createChannel();
         initPlayer();
         initSession();
+        registerNoisyReceiver();
         // 立即进前台：Android 12+ 要求服务被 start 后调用 startForeground，
         // 即使还没有曲目，也先展示通知，保证锁屏/后台可用。
         ensureForeground();
+        scheduleIdleDrop();
     }
 
     @Override
@@ -113,12 +146,26 @@ public class PlayerService extends Service {
                 pauseInternal();
             }
         }
+        if (!playing) {
+            scheduleIdleDrop();
+        }
         return START_NOT_STICKY;
     }
 
     @Override
     public IBinder onBind(Intent intent) {
+        bindCount++;
         return binder;
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        bindCount = Math.max(0, bindCount - 1);
+        if (bindCount == 0 && !playing) {
+            // 界面关掉且没在播：重新计时，到点撤掉通知
+            scheduleIdleDrop();
+        }
+        return super.onUnbind(intent);
     }
 
     @Override
@@ -132,6 +179,7 @@ public class PlayerService extends Service {
         persistPositionNow();
         handler.removeCallbacksAndMessages(null);
         releaseFocus();
+        unregisterNoisyReceiver();
         if (player != null) {
             try {
                 player.stop();
@@ -146,8 +194,7 @@ public class PlayerService extends Service {
             session = null;
         }
         if (inForeground) {
-            stopForeground(true);
-            inForeground = false;
+            dropForeground();
         }
         super.onDestroy();
     }
@@ -208,6 +255,7 @@ public class PlayerService extends Service {
                     releaseFocus();
                     setState(PlaybackState.STATE_STOPPED, 0);
                     updateNotification();
+                    scheduleIdleDrop();
                 }
             }
         });
@@ -217,7 +265,9 @@ public class PlayerService extends Service {
             public boolean onError(MediaPlayer mp, int what, int extra) {
                 prepared = false;
                 playing = false;
+                String name = current == null ? "当前文件" : current.name;
                 if (playlist.size() > 1 && index + 1 < playlist.size()) {
+                    recordError("无法播放「" + name + "」，已跳过");
                     handler.post(new Runnable() {
                         @Override
                         public void run() {
@@ -225,8 +275,10 @@ public class PlayerService extends Service {
                         }
                     });
                 } else {
+                    recordError("无法播放「" + name + "」");
                     setState(PlaybackState.STATE_ERROR, 0);
                     updateNotification();
+                    scheduleIdleDrop();
                 }
                 return true;
             }
@@ -298,6 +350,7 @@ public class PlayerService extends Service {
 
     /** 无论是否自动播放，都把服务拉到前台并显示通知（锁屏/后台必需）。 */
     public void startForegroundPlayback() {
+        cancelIdleDrop();
         ensureForeground();
         if (current != null) {
             updateMetadata();
@@ -314,6 +367,9 @@ public class PlayerService extends Service {
             playlist.addAll(list);
         }
         if (current != null) {
+            // 找不到就置 -1：否则 index 会停留在旧列表的下标上，
+            // 界面高亮和 next()/prev() 都会算错
+            index = -1;
             for (int i = 0; i < playlist.size(); i++) {
                 if (playlist.get(i).uri.equals(current.uri)) {
                     index = i;
@@ -338,10 +394,8 @@ public class PlayerService extends Service {
         pendingSeekMs = 0;
         wasPlayingBeforeFocusLoss = false;
         releaseFocus();
-        if (inForeground) {
-            stopForeground(true);
-            inForeground = false;
-        }
+        cancelIdleDrop();
+        dropForeground();
         if (session != null) {
             session.setPlaybackState(new PlaybackState.Builder()
                     .setState(PlaybackState.STATE_NONE, 0, 1.0f).build());
@@ -421,20 +475,27 @@ public class PlayerService extends Service {
             player.setDataSource(getApplicationContext(), Uri.parse(current.uri));
             player.prepareAsync();
         } catch (Throwable t) {
+            recordError("无法打开「" + current.name + "」" + (t.getMessage() == null
+                    ? "" : "：" + t.getMessage()));
             handler.postDelayed(new Runnable() {
                 @Override
                 public void run() {
                     if (index + 1 < playlist.size()) {
                         playIndex(index + 1, 0, true);
+                    } else {
+                        setState(PlaybackState.STATE_ERROR, 0);
+                        updateNotification();
+                        scheduleIdleDrop();
                     }
                 }
             }, 400);
             return;
         }
-        updateMetadata();
         if (autoPlay) {
+            cancelIdleDrop();
             ensureForeground();
         }
+        updateMetadata();
         setState(PlaybackState.STATE_BUFFERING, pendingSeekMs);
         updateNotification();
     }
@@ -458,7 +519,7 @@ public class PlayerService extends Service {
         if (playlist.isEmpty()) {
             return;
         }
-        int n = (index + 1) % playlist.size();
+        int n = index < 0 ? 0 : (index + 1) % playlist.size();
         playIndex(n, 0, true);
     }
 
@@ -467,10 +528,7 @@ public class PlayerService extends Service {
             return;
         }
         // 无论当前进度如何，都直接跳到上一首（不回当前曲开头）
-        int p = index - 1;
-        if (p < 0) {
-            p = playlist.size() - 1;
-        }
+        int p = index <= 0 ? playlist.size() - 1 : index - 1;
         playIndex(p, 0, true);
     }
 
@@ -527,6 +585,7 @@ public class PlayerService extends Service {
             return;
         }
         playing = true;
+        cancelIdleDrop();
         applySpeed();
         requestFocus();
         ensureForeground();
@@ -537,19 +596,32 @@ public class PlayerService extends Service {
     }
 
     private void pauseInternal() {
+        pauseInternal(false);
+    }
+
+    /**
+     * @param keepResumeFlag true = 因音频焦点被抢（来电等）而暂停，拿到焦点后要自动续播。
+     *                       之前这里无条件把 wasPlayingBeforeFocusLoss 清零，
+     *                       导致"来电后自动恢复"这条功能实际从未生效。
+     */
+    private void pauseInternal(boolean keepResumeFlag) {
+        boolean wasPlaying = playing || safeIsPlaying();
         if (prepared) {
-            wasPlayingBeforeFocusLoss = false;
             try {
                 player.pause();
             } catch (Throwable ignored) {
             }
         }
+        wasPlayingBeforeFocusLoss = keepResumeFlag && wasPlaying;
         playing = false;
         handler.removeCallbacks(ticker);
         persistPositionNow();
-        releaseFocus();
+        if (!keepResumeFlag) {
+            releaseFocus();
+        }
         setState(PlaybackState.STATE_PAUSED, getPositionMs());
         updateNotification();
+        scheduleIdleDrop();
     }
 
     private void applySpeed() {
@@ -622,14 +694,13 @@ public class PlayerService extends Service {
                         @Override
                         public void onAudioFocusChange(int change) {
                             if (change == AudioManager.AUDIOFOCUS_LOSS) {
-                                wasPlayingBeforeFocusLoss = playing;
+                                // 永久丢失焦点：记住进度但不自动续播
                                 focusLossPositionMs = prepared ? getPositionMs() : 0;
-                                pauseInternal();
+                                pauseInternal(false);
                             } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-                                // 来电、语音助手等短暂抢占：先记住“之前是否在播”，挂断后自动恢复
-                                wasPlayingBeforeFocusLoss = playing;
+                                // 来电、语音助手等短暂抢占：记住"之前是否在播"，挂断后自动恢复
                                 focusLossPositionMs = prepared ? getPositionMs() : 0;
-                                pauseInternal();
+                                pauseInternal(true);
                             } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
                                 // 可降音量场景（如导航播报）：压低音量而非暂停
                                 try {
@@ -690,10 +761,66 @@ public class PlayerService extends Service {
 
     // MediaPlayer 内部已为解码器持有 partial wake lock，应用层无需额外 acquire，
     // 避免锁屏下重复持锁导致功耗叠加。
-    private void acquireWakeLock() {
+    // （原 acquireWakeLock/releaseWakeLock 两个空方法已删除）
+
+    // ---------------------------------------------------------------- 系统事件
+
+    private void registerNoisyReceiver() {
+        try {
+            IntentFilter f = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(noisyReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(noisyReceiver, f);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
-    private void releaseWakeLock() {
+    private void unregisterNoisyReceiver() {
+        try {
+            unregisterReceiver(noisyReceiver);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 记录一条待提示的错误，由界面取走并 toast。 */
+    private void recordError(String msg) {
+        pendingError = msg;
+    }
+
+    /** 取走并清空待提示的错误；没有则返回 null。 */
+    public String consumeError() {
+        String e = pendingError;
+        pendingError = null;
+        return e;
+    }
+
+    // ---------------------------------------------------------------- 前台通知
+
+    /** 重新开始播放时取消"空闲撤通知"计时。 */
+    private void cancelIdleDrop() {
+        handler.removeCallbacks(idleDrop);
+    }
+
+    private void scheduleIdleDrop() {
+        handler.removeCallbacks(idleDrop);
+        handler.postDelayed(idleDrop, IDLE_DROP_FOREGROUND_MS);
+    }
+
+    /**
+     * 撤掉前台通知（服务本身继续活着，仍可被绑定）。
+     * 下次播放时 ensureForeground 会重新 startForeground。
+     */
+    private void dropForeground() {
+        if (!inForeground) {
+            return;
+        }
+        try {
+            stopForeground(true);
+        } catch (Throwable ignored) {
+        }
+        inForeground = false;
     }
 
     // ---------------------------------------------------------------- 通知 / 锁屏
@@ -751,6 +878,7 @@ public class PlayerService extends Service {
             return;
         }
         artworkUri = t.uri;
+        // 先把上一首的封面清掉：异步加载期间通知/锁屏不该继续显示旧封面
         artwork = Artwork.cached(t.uri);
         artworkSmall = small(artwork);
         if (artwork != null) {
@@ -862,12 +990,21 @@ public class PlayerService extends Service {
     private void ensureForeground() {
         Notification n = buildNotification();
         if (!inForeground) {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-            } else {
-                startForeground(NOTIF_ID, n);
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+                } else {
+                    startForeground(NOTIF_ID, n);
+                }
+                inForeground = true;
+            } catch (Throwable t) {
+                // Android 12+ 后台启动前台服务会被拒（ForegroundServiceStartNotAllowedException）。
+                // 退回普通通知，至少让通知栏/锁屏控件还能用，不要崩。
+                try {
+                    notifManager().notify(NOTIF_ID, n);
+                } catch (Throwable ignored) {
+                }
             }
-            inForeground = true;
         } else {
             notifManager().notify(NOTIF_ID, n);
         }

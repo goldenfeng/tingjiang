@@ -27,6 +27,8 @@ public final class Artwork {
                 }
             };
     private static final HashSet<String> EMPTY = new HashSet<String>();
+    /** 空封面 uri 集合上限：只用来省重复解析，不能无限增长。 */
+    private static final int EMPTY_MAX = 20000;
     private static final HashMap<String, List<Cb>> WAITERS =
             new HashMap<String, List<Cb>>();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -43,7 +45,12 @@ public final class Artwork {
     }
 
     public static boolean knownEmpty(String uri) {
-        return uri != null && EMPTY.contains(uri);
+        if (uri == null) {
+            return false;
+        }
+        synchronized (EMPTY) {
+            return EMPTY.contains(uri);
+        }
     }
 
     /** 异步取封面：有缓存立即回调，否则后台解析；同一 uri 的并发请求合并。 */
@@ -61,7 +68,7 @@ public final class Artwork {
             }
             return;
         }
-        if (EMPTY.contains(uri)) {
+        if (knownEmpty(uri)) {
             if (cb != null) {
                 cb.onArt(null);
             }
@@ -93,7 +100,12 @@ public final class Artwork {
                 if (bmp != null) {
                     CACHE.put(uri, bmp);
                 } else {
-                    EMPTY.add(uri);
+                    synchronized (EMPTY) {
+                        if (EMPTY.size() >= EMPTY_MAX) {
+                            EMPTY.clear();
+                        }
+                        EMPTY.add(uri);
+                    }
                 }
                 final Bitmap result = bmp;
                 final List<Cb> waiters;
