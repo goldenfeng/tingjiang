@@ -99,3 +99,15 @@
    已加 `INTERNET` + `ACCESS_NETWORK_STATE`。
 3. 顺带：`android:usesCleartextTraffic="true"` —— 局域网 NAS 的 WebDAV 基本都是 `http://`，
    targetSdk 34 默认禁止明文 HTTP，HttpURLConnection 会直接抛 "Cleartext HTTP traffic not permitted"。
+
+## v2.61 修复（SMB 认证阶段崩溃）
+
+**现象**：`org.bouncycastle.asn1.DLApplicationSpecific cannot be cast to org.bouncycastle.asn1.ASN1TaggedObject`
+
+**原因**：bcprov 版本和 jcifs-ng 2.1.10 不匹配。jcifs-ng 2.1.10 的 pom 声明依赖 `bcprov-jdk18on 1.76`；
+我之前为了绕开 d8 对 multi-release jar 的限制，退到了 `bcprov-jdk15on 1.70`。
+1.70 里 `DLApplicationSpecific` 继承的是 `ASN1Primitive`（不是 `ASN1TaggedObject`），
+而 1.72+ 已经把这个类删掉、ASN.1 打标签统一走 `ASN1TaggedObject`——所以 SPNEGO 协商解析时强转就炸。
+
+**修法**：换成 `bcprov-jdk18on-1.76.jar`，并把 `META-INF/versions/9/**`、`module-info.class` 剔除后放进 `libs/`
+（Android 的 ART 本来也不支持 multi-release jar）。已核对 jcifs-ng 引用的 32 个 `org.bouncycastle.*` 类全部存在于该 jar。

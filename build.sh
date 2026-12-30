@@ -68,11 +68,14 @@ fetch_jar() {
     curl -fsSL -o "$LIBS/$1" "https://repo1.maven.org/maven2/$2" || {
         echo "下载失败：$1（可以手动放到 $LIBS/）"; exit 1; }
 }
-# 注意：bcprov 是多版本 jar（含 META-INF/versions 与 module-info.class），
-# build-tools 34 的 d8 会内部报错，仓库里的 libs/bcprov-*.jar 已剔除这些条目。
+# 注意：bcprov 的正式包是多版本 jar（META-INF/versions/9 + module-info.class），
+# build-tools 34 的 d8 处理不了，仓库里的 libs/bcprov-jdk18on-1.76.jar 已剔除这些条目
+# （Android 的 ART 本来也不支持 multi-release jar）。
+# 版本必须跟 jcifs-ng 2.1.10 声明的 bcprov-jdk18on 1.76 对齐：
+# 1.70(jdk15on) 里 DLApplicationSpecific 不继承 ASN1TaggedObject，SPNEGO 解析会 ClassCastException。
 fetch_jar jcifs-ng-2.1.10.jar eu/agno3/jcifs/jcifs-ng/2.1.10/jcifs-ng-2.1.10.jar
 fetch_jar slf4j-api-1.7.36.jar org/slf4j/slf4j-api/1.7.36/slf4j-api-1.7.36.jar
-fetch_jar bcprov-jdk15on-1.70.jar org/bouncycastle/bcprov-jdk15on/1.70/bcprov-jdk15on-1.70.jar
+fetch_jar bcprov-jdk18on-1.76.jar org/bouncycastle/bcprov-jdk18on/1.76/bcprov-jdk18on-1.76.jar
 LIBCP=$(ls "$LIBS"/*.jar | tr '\n' ':')
 
 echo "[3/6] javac"
