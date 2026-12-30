@@ -88,3 +88,14 @@
 7. 扫描取消：`WebDavScanner.cancel()` 原来是空方法、`SmbScanner.cancel()` 把标志设成 false（反了）→ 改为实例方法正确置位。
 8. `toLowerCase()` 未指定 Locale（土耳其语等地区会把 I 转成 ı）→ 统一 `Locale.US`。
 9. 扫描失败的远端目录现在会 toast 提示原因，不再静默少文件。
+
+## v2.60 修复（v2.59 实机报错）
+
+1. **SMB 添加时报 `No enum constant jcifs.DialectVersion.SMB3 11`**
+   jcifs-ng 2.1.10 的枚举名没有下划线，只有 `SMB1 / SMB202 / SMB210 / SMB300 / SMB302 / SMB311`；
+   之前写的 `SMB3_11` 解析失败。已改为 `SMB311`。
+2. **WebDAV 添加时报 `SocketException: socket failed: EPERM`**
+   v2.45 的 manifest 没有 `INTERNET` 权限（原本是纯本地播放器），补回 WebDAV/Samba 后忘了加。
+   已加 `INTERNET` + `ACCESS_NETWORK_STATE`。
+3. 顺带：`android:usesCleartextTraffic="true"` —— 局域网 NAS 的 WebDAV 基本都是 `http://`，
+   targetSdk 34 默认禁止明文 HTTP，HttpURLConnection 会直接抛 "Cleartext HTTP traffic not permitted"。
